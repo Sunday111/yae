@@ -30,6 +30,7 @@ The project root file.
 | `name` | CMake project name. |
 | `cpp.standard` | C++ standard (e.g. `"20"`). |
 | `enable_lto_globally` | Optional. Enable/disable link-time optimization for the whole project. |
+| `build_options` | Optional. Fix declared boolean options for every build of this project. See [Optional modules](#optional-modules). |
 | `yae_support` | Optional. Pin the support package — see [Configuration](configuration.md#pinning-the-support-package). |
 | `default_configuration` | Build/configure defaults — see [Configuration](configuration.md). |
 
@@ -90,6 +91,42 @@ A module is a library, executable, or git-cloned dependency. The file name (minu
 | `EnableLTO` | library, executable | Force LTO on/off for this target. |
 | `CompressDebugInfo` | executable | Compress debug information in the linked executable. Defaults to `true`; prefers zstd and falls back to zlib when supported by the linker. |
 | `CMakeOptions` | any | CMake `option()`s set before adding the module. |
+| `BuildOption` | any | Name of a boolean CMake option controlling whether this module participates in the build. |
+
+### Optional modules
+
+Give modules that belong to the same optional feature a shared `BuildOption`. For example, a library module can declare
+
+```json
+{
+    "ModuleType": "Library",
+    "BuildOption": "WITH_AUDIO"
+}
+```
+
+YAE declares `WITH_AUDIO` once at the root with default `ON`. Turning it off omits the module, its CMake hooks,
+its staged content and generated links to it. Code that links an optional dependency must also work without it.
+Mark each feature-specific dependency and test explicitly. An unmarked dependency can still serve other modules.
+Modules adding the same Git checkout as a subdirectory must agree on its option.
+
+For a single build directory, use `yae configure -- -DWITH_AUDIO=OFF`. CMake remembers the value in its cache.
+YAE fetches dependencies before CMake sees this flag, so the same generated files can be used with either setting.
+
+To omit the dependency fetch as well, set the top-level `build_options` key in `yae_project.json` and regenerate.
+
+```json
+{
+    "name": "demo",
+    "cpp": { "standard": "23" },
+    "build_options": { "WITH_AUDIO": false }
+}
+```
+
+Each key must be a CMake identifier declared by a module in `BuildOption` or `CMakeOptions`. Use letters, digits
+and underscores, start with a letter or underscore and avoid boolean constants such as `ON`. A project value takes
+precedence over cached values and `-D`. Remove the key to restore the build directory's choice. YAE skips downloads
+of `GitClone` and `Binary` modules gated by a project value of `false`. It still resolves package manifests and checks
+the full dependency graph. Shared modules generate the same CMake files for all consuming projects.
 
 ### Copying directories after build
 

@@ -5,7 +5,9 @@ from typing import Generator
 
 from yae import json_utils
 from yae import yae_constants
+from yae.errors import ModuleGraphError
 from yae.github_link import GitHubLink
+from yae.module import build_option_name
 from yae.package import Package
 from yae.settings import ResolvedSettings
 
@@ -22,6 +24,10 @@ class ProjectConfig:
         self.name = json["name"]
         self.cpp_standard = json["cpp"]["standard"]
         self.enable_lto_globally: bool | None = json.get("enable_lto_globally", None)
+        options = json.get("build_options", {})
+        if not isinstance(options, dict) or not all(isinstance(value, bool) for value in options.values()):
+            raise ModuleGraphError("build_options must be an object of booleans")
+        self.build_options = {build_option_name(key): value for key, value in options.items()}
         self.yae_support_link = self.__read_yae_support_link(json)
         self.__packages = list(self.__glob_local_packages())
 

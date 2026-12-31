@@ -110,6 +110,10 @@ def gather_modules(
     module_origins: dict[str, ModuleOrigin] = {}
     add_module_errors: list[str] = []
     binary_fetcher = BinaryArtifactFetcher()
+    options = ctx.project_config.build_options
+    declared: set[str] = set()
+    clone_options: dict[Path, str | None] = {}
+    to_fetch: list[Module] = []
 
     for package in packages:
         origin = get_package_origin(ctx, package)
@@ -119,16 +123,33 @@ def gather_modules(
                 continue
 
             module_origins[module.name] = origin
-            if module.module_type == ModuleType.GITCLONE:
-                if not fetcher.ensure(module.local_path, module.git_url, module.git_tag):
-                    add_module_errors.append(
-                        f"Failed to clone this uri: {module.git_url}. Check it exists and has {module.git_tag} branch or tag"
-                    )
-            elif module.module_type == ModuleType.BINARY:
-                try:
-                    binary_fetcher.ensure(module)
-                except FetchError as err:
-                    add_module_errors.append(str(err))
+            if module.should_add_subdirectory and module.module_type != ModuleType.BINARY:
+                declared.update(module.cmake_options)
+            if module.build_option:
+                declared.add(module.build_option)
+            if module.module_type == ModuleType.GITCLONE and module.should_add_subdirectory:
+                previous = clone_options.setdefault(module.local_path, module.build_option)
+                if previous != module.build_option:
+                    raise ModuleGraphError(f"Conflicting BuildOption values for checkout {module.local_path}")
+            if module.build_option is None or options.get(module.build_option, True):
+                if module.module_type in (ModuleType.GITCLONE, ModuleType.BINARY):
+                    to_fetch.append(module)
+
+    unknown = options.keys() - declared
+    if unknown:
+        raise ModuleGraphError("Undeclared build options: " + ", ".join(sorted(unknown)))
+
+    for module in to_fetch:
+        if module.module_type == ModuleType.GITCLONE:
+            if not fetcher.ensure(module.local_path, module.git_url, module.git_tag):
+                add_module_errors.append(
+                    f"Failed to clone this uri: {module.git_url}. Check it exists and has {module.git_tag} branch or tag"
+                )
+        else:
+            try:
+                binary_fetcher.ensure(module)
+            except FetchError as err:
+                add_module_errors.append(str(err))
 
     if add_module_errors:
         for error in add_module_errors:

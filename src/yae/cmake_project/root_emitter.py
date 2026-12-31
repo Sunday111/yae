@@ -55,6 +55,11 @@ def emit_root_project(gen: CMakeGenerator, resolved_project: ResolvedProject) ->
         gen.include("yae_lto")
         gen.line("enable_lto_globally()" if ctx.project_config.enable_lto_globally else "disable_lto_globally()")
 
+    for name, enabled in sorted(ctx.project_config.build_options.items()):
+        gen.line(f"set({name} {'ON' if enabled else 'OFF'})")
+    for name in sorted(module_registry.build_options):
+        gen.option(name, True)
+
     _emit_staging_reconciliation(gen, resolved_project)
 
     gen.line()
@@ -66,51 +71,64 @@ def emit_root_project(gen: CMakeGenerator, resolved_project: ResolvedProject) ->
         if module is None:
             continue
 
-        # A binary dependency is already unpacked in the shared root; expose its
-        # own CMake package here, before any consumer's add_subdirectory, so the
-        # imported target is visible to link against. No sources, so nothing else
-        # in the loop applies.
-        if module.module_type == ModuleType.BINARY:
-            _emit_binary_dependency(gen, module, path_resolver)
-            continue
-
-        prefer_project_root = resolved_project.module_origins[module.name] == ModuleOrigin.PROJECT
-        module_source_path = path_resolver.module_source_path(module, prefer_project_root=prefer_project_root)
-        if module_source_path.cmake_path in added_subdirs:
-            continue
-
-        variable_with_path_to_module = f"YAE_{module.name}_SOURCES"
-        if module.module_type == ModuleType.GITCLONE:
-            gen.line(f"# {module.git_url} {module.git_tag}")
-        gen.line(f"set({variable_with_path_to_module} {module_source_path.cmake_path})")
-
-        if module.should_add_subdirectory:
-            for variable_name, variable_value in module.cmake_options.items():
-                gen.option(variable_name, variable_value)
-
-            local_cmake_file_path = f"/{module.cmake_file_path}" if module.cmake_file_path else ""
-            gen.add_subdirectory(
-                f"${{{variable_with_path_to_module}}}{local_cmake_file_path}",
-                is_system=True,
-                exclude_from_all=module.cmake_exclude_from_all,
-                build_directory=f"{yae_constants.GENERATED_MODULES_SUBDIR}/{module_source_path.local_path.as_posix()}",
-            )
+        with gen.if_enabled(module.build_option) as block:
+            _emit_module(block, module, resolved_project, path_resolver, added_subdirs)
+        if module.build_option:
             gen.line()
-            added_subdirs.add(module_source_path.cmake_path)
-
-        if (
-            module.module_type == ModuleType.GITCLONE
-            or not module.generate_cmake_file
-            or not module.should_add_subdirectory
-        ):
-            for extra_cmake in module.extra_cmake_files:
-                module_root = path_resolver.source_path(module.root_dir, prefer_project_root=prefer_project_root)
-                gen.include(f"{module_root}/{extra_cmake}.cmake")
 
     _emit_staging_target_dependencies(gen, module_registry)
 
     gen.line()
     gen.line("enable_testing()")
+
+
+def _emit_module(
+    gen: CMakeGenerator,
+    module: Module,
+    resolved_project: ResolvedProject,
+    path_resolver: CMakePathResolver,
+    added_subdirs: set[str],
+) -> None:
+    # A binary dependency is already unpacked in the shared root; expose its
+    # own CMake package here, before any consumer's add_subdirectory, so the
+    # imported target is visible to link against. No sources, so nothing else
+    # in the loop applies.
+    if module.module_type == ModuleType.BINARY:
+        _emit_binary_dependency(gen, module, path_resolver)
+        return
+
+    prefer_project_root = resolved_project.module_origins[module.name] == ModuleOrigin.PROJECT
+    module_source_path = path_resolver.module_source_path(module, prefer_project_root=prefer_project_root)
+    if module_source_path.cmake_path in added_subdirs:
+        return
+
+    variable_with_path_to_module = f"YAE_{module.name}_SOURCES"
+    if module.module_type == ModuleType.GITCLONE:
+        gen.line(f"# {module.git_url} {module.git_tag}")
+    gen.line(f"set({variable_with_path_to_module} {module_source_path.cmake_path})")
+
+    if module.should_add_subdirectory:
+        for variable_name, variable_value in module.cmake_options.items():
+            gen.option(variable_name, variable_value)
+
+        local_cmake_file_path = f"/{module.cmake_file_path}" if module.cmake_file_path else ""
+        gen.add_subdirectory(
+            f"${{{variable_with_path_to_module}}}{local_cmake_file_path}",
+            is_system=True,
+            exclude_from_all=module.cmake_exclude_from_all,
+            build_directory=f"{yae_constants.GENERATED_MODULES_SUBDIR}/{module_source_path.local_path.as_posix()}",
+        )
+        gen.line()
+        added_subdirs.add(module_source_path.cmake_path)
+
+    if (
+        module.module_type == ModuleType.GITCLONE
+        or not module.generate_cmake_file
+        or not module.should_add_subdirectory
+    ):
+        for extra_cmake in module.extra_cmake_files:
+            module_root = path_resolver.source_path(module.root_dir, prefer_project_root=prefer_project_root)
+            gen.include(f"{module_root}/{extra_cmake}.cmake")
 
 
 def _emit_binary_dependency(gen: CMakeGenerator, module: Module, path_resolver: CMakePathResolver) -> None:
@@ -139,7 +157,7 @@ def _project_has_cuda(module_registry: ModuleRegistry) -> bool:
 def _emit_staging_reconciliation(gen: CMakeGenerator, resolved_project: ResolvedProject) -> None:
     module_registry = resolved_project.module_registry
     path_resolver = CMakePathResolver(resolved_project.context)
-    active_owners: list[tuple[str, list[str]]] = []
+    active_owners: list[tuple[str, list[str], str | None]] = []
     for module_name in module_registry.topological_sort():
         module = module_registry.find(module_name)
         if module is None or module.module_type in (ModuleType.GITCLONE, ModuleType.BINARY):
@@ -156,10 +174,18 @@ def _emit_staging_reconciliation(gen: CMakeGenerator, resolved_project: Resolved
                 for copy_dir in copy_dirs
             ]
             active_owners.append(
-                (staging_manifest_relative_path(module, destination).as_posix(), sources)
+                (staging_manifest_relative_path(module, destination).as_posix(), sources, module.build_option)
             )
 
-    active_owners.sort()
+    active_owners.sort(key=lambda owner: owner[0])
+    gated = any(option for _, _, option in active_owners)
+    if gated:
+        gen.line('set(YAE_STAGING_ENTRIES "")')
+        for manifest, sources, option in active_owners:
+            with gen.if_enabled(option) as block:
+                block.line(f'list(APPEND YAE_STAGING_ENTRIES --plan-entry "manifest\\t{manifest}")')
+                for source in sources:
+                    block.line(f'list(APPEND YAE_STAGING_ENTRIES --plan-entry "source\\t{source}")')
     gen.line('set(YAE_STAGING_ROOT "${CMAKE_BINARY_DIR}/.yae-staging")')
     gen.line('set(YAE_STAGING_PLAN "${YAE_STAGING_ROOT}/active-manifests.txt")')
     conditional = not active_owners
@@ -178,14 +204,13 @@ def _emit_staging_reconciliation(gen: CMakeGenerator, resolved_project: Resolved
     gen.line(f"{indentation}            --write-plan")
     gen.line(f'{indentation}            --manifest-root "${{YAE_STAGING_ROOT}}"')
     gen.line(f'{indentation}            --active-manifests "${{YAE_STAGING_PLAN}}"')
-    for manifest, sources in active_owners:
-        gen.line(
-            f'{indentation}            --plan-entry "manifest\\t{manifest}"'
-        )
-        for source in sources:
-            gen.line(
-                f'{indentation}            --plan-entry "source\\t{source}"'
-            )
+    if gated:
+        gen.line("            ${YAE_STAGING_ENTRIES}")
+    else:
+        for manifest, sources, _ in active_owners:
+            gen.line(f'            --plan-entry "manifest\\t{manifest}"')
+            for source in sources:
+                gen.line(f'            --plan-entry "source\\t{source}"')
     gen.line(f"{indentation}    RESULT_VARIABLE YAE_STAGING_PLAN_RESULT")
     gen.line(f"{indentation}    ERROR_VARIABLE YAE_STAGING_PLAN_ERROR)")
     gen.line(f'{indentation}if(NOT YAE_STAGING_PLAN_RESULT EQUAL 0)')

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Iterable, TextIO
+from contextlib import contextmanager
+from io import StringIO
+from typing import Iterable, Iterator, TextIO
 from pathlib import Path
 
 
@@ -11,6 +13,19 @@ class CMakeGenerator:
 
     def __init__(self, file: TextIO) -> None:
         self.__file = file
+
+    @contextmanager
+    def if_enabled(self, option: str | None) -> Iterator[CMakeGenerator]:
+        if option is None:
+            yield self
+            return
+        block = StringIO()
+        yield CMakeGenerator(block)
+        self.line(f"if({option})")
+        for line in block.getvalue().splitlines():
+            if line:
+                self.line(f"    {line}")
+        self.line("endif()")
 
     def version_line(self, major: int, minor: int):
         """version line"""
