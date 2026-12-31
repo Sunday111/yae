@@ -9,9 +9,10 @@ from yae.commands.base import Command, CommandContext, add_project_dir_argument,
 from yae.commands.common import get_build_dir
 from yae.errors import ProjectError
 from yae.lockfile import LOCK, make_lock, pins, repository_name
+from yae.module import ModuleType
 from yae.resolution import resolve_member
 from yae.settings import data_dir
-from yae.store import RepositoryStore
+from yae.store import RepositoryStore, repository_key
 from yae.workspace import MARKER, Workspace, child, exclusive, publish_database, read, registered, write
 
 
@@ -35,7 +36,7 @@ def _add(ws: Workspace, source: Path | str, store: RepositoryStore, ref: str = "
         else:
             url = source
             name = Path(repository_name(url)).name
-            commit = store.resolve(url, ref)
+            commit = store.resolve(url, ref, refresh=not store.offline)
         if not isinstance(name, str):
             raise ProjectError("Missing project name")
         dest = child(ws.root, name)
@@ -92,13 +93,13 @@ class Clone(Command):
 
 
 def _status(ws: Workspace) -> dict:
-    expected = {item["url"] for member in ws.projects if (member / LOCK).exists()
+    expected = {repository_key(item["url"]) for member in ws.projects if (member / LOCK).exists()
                 for item in pins(member).values()}
     rows = []
     members = read(ws.root / ".yae/projects.json") if (ws.root / ".yae/projects.json").exists() else {}
     paths = [(project, members.get(project.name, {}), False) for project in ws.projects]
     for url, record in ws.checkouts().items():
-        paths.append((child(ws.root / "deps", record["folder"]), record, url not in expected))
+        paths.append((child(ws.root / "deps", record["folder"]), record, repository_key(url) not in expected))
     for folder, record, obsolete in paths:
         rows.append(dict(path=str(folder.relative_to(ws.root)), head=git.run_git(folder, ["rev-parse", "HEAD"]) if folder.exists() else None,
                          branch=git.current_branch(folder) if folder.exists() else None, expected=record.get("commit"),
@@ -246,7 +247,9 @@ class Metadata(Command):
         for key in sorted(graph.topological_sort()):
             module = graph.find(key)
             if module:
-                modules[key] = dict(path=str(module.root_dir), dependencies=list(module.all_dependencies),
+                path = (result.context.checkout_paths.get(module.local_path)
+                        if module.module_type == ModuleType.GITCLONE else module.root_dir)
+                modules[key] = dict(path=str(path) if path else None, dependencies=list(module.all_dependencies),
                                     kind=module.module_type.name, origin=result.module_origins[key].value)
         if args.command == "tree":
             if args.invert:

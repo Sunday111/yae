@@ -6,10 +6,11 @@ import re
 import tempfile
 
 from yae.errors import ProjectError
+from yae.git import normalize_url
 from yae.module import ModuleType
 from yae.repository_fetcher import RepositoryFetcher
 from yae.resolver import resolve_project, ResolvedProject
-from yae.store import RepositoryStore
+from yae.store import RepositoryStore, repository_key
 from yae.workspace import read, write
 
 LOCK = "yae.lock.json"
@@ -30,7 +31,7 @@ def pins(project: Path) -> dict:
 
 
 def repository_name(url: str) -> str:
-    return url.removeprefix("https://github.com/").removesuffix(".git")
+    return normalize_url(url).removeprefix("https://github.com/")
 
 
 class LockBuilder(RepositoryFetcher):
@@ -63,7 +64,7 @@ class LockBuilder(RepositoryFetcher):
             commit = old["commit"]
         else:
             commit = self.store.resolve(git_url, git_tag)
-        if any(row["url"] == git_url and row["commit"] != commit for row in self.result.values()):
+        if any(repository_key(row["url"]) == repository_key(git_url) and row["commit"] != commit for row in self.result.values()):
             raise ProjectError(f"Conflicting revisions of {git_url}")
         self.result[key] = {"url": git_url, "ref": git_tag, "commit": commit}
         folder = self.root / str(len(self.result))

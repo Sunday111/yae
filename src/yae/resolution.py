@@ -7,7 +7,7 @@ from yae.lockfile import LOCK, pins, repository_name, artifact_pins
 from yae.repository_fetcher import RepositoryFetcher
 from yae.resolver import ResolvedProject, resolve_project
 from yae.settings import data_dir
-from yae.store import RepositoryStore
+from yae.store import RepositoryStore, repository_key
 from yae.workspace import Workspace, child, exclusive, read, write
 
 
@@ -20,7 +20,8 @@ class Bindings(RepositoryFetcher):
         self.sync = sync
         self.binary_fetcher = BinaryArtifactFetcher(data_dir() / "artifacts", store.offline)
         self.state = ws.checkouts()
-        self.overrides = ws.config.get("overrides", {})
+        self.urls = {repository_key(url): url for url in self.state}
+        self.overrides = {name.casefold(): value for name, value in ws.config.get("overrides", {}).items()}
         if locked and self.overrides:
             raise ProjectError("Workspace overrides are forbidden in locked builds")
         self.expected = pins(project)
@@ -28,7 +29,7 @@ class Bindings(RepositoryFetcher):
         for member in ws.projects:
             if (member / LOCK).exists():
                 for item in pins(member).values():
-                    url = item["url"]
+                    url = repository_key(item["url"])
                     choices = self.choices.setdefault(url, {})
                     if member.name in choices and choices[member.name] != item["commit"]:
                         raise ProjectError(f"Multiple revisions of {url} in {member}")
@@ -37,8 +38,8 @@ class Bindings(RepositoryFetcher):
 
     def select(self, url: str, commit: str, existing: dict) -> tuple[str, str | None]:
         name = repository_name(url)
-        choices = self.choices.get(url, {})
-        override = self.overrides.get(name)
+        choices = self.choices.get(repository_key(url), {})
+        override = self.overrides.get(name.casefold())
         if override is None:
             if len(set(choices.values())) > 1:
                 raise ProjectError(f"Conflicting pins for {name}: {choices}. Set overrides.{name} in yae_workspace.json")
@@ -57,9 +58,10 @@ class Bindings(RepositoryFetcher):
         item = self.expected.get(path.as_posix(), {})
         if item.get("url") != git_url or item.get("ref") != git_tag:
             raise ProjectError(f"Dependency {path} differs from the lock. Run yae lock.")
-        if git_url not in self.bound:
-            self.bound[git_url] = self.checkout(git_url, item["commit"])
-        self.paths[path] = self.bound[git_url]
+        key = repository_key(git_url)
+        if key not in self.bound:
+            self.bound[key] = self.checkout(self.urls.get(key, git_url), item["commit"])
+        self.paths[path] = self.bound[key]
         return True
 
     def checkout(self, url: str, pin: str) -> Path:

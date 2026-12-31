@@ -92,6 +92,7 @@ def test_workspaces_share_objects_but_isolate_local_edits(tmp_path: Path, repo: 
     assert not (first / "game/CMakeLists.txt").exists()
     graph = json.loads(yae(second, "metadata", "--frozen"))
     assert graph["repositories"][KEY]["commit"] == initial
+    assert graph["modules"]["math"]["path"] == str(b)
     assert graph["modules"]["math"]["kind"] == "GITCLONE"
 
 
@@ -127,6 +128,10 @@ def test_conflicting_members_require_explicit_override(tmp_path: Path, repo: Pat
     yae(root, "lock")
     yae(root, "workspace", "sync")
     editor = add_project(root, "editor")
+    manifest = editor.parent / "math.module.json"
+    alias = "https://github.com/Example/math.git"
+    git(repo, "config", "--global", "--add", f"url.{repo.as_uri()}.insteadOf", alias)
+    manifest.write_text(manifest.read_text().replace(URL, alias))
     commit(repo, "second")
     yae(root, "update", "--all", "-p", "editor")
     original = game.read_bytes(), editor.read_bytes()
@@ -160,3 +165,30 @@ def test_frozen_build_never_fetches_a_missing_commit(tmp_path: Path, repo: Path)
     assert not (root / "deps/math").exists()
     yae(root, "workspace", "sync")
     assert git(root / "deps/math", "rev-parse", "HEAD") == pin["commit"]
+
+
+def test_online_clone_refreshes_branch_without_moving_first_workspace(tmp_path: Path, repo: Path) -> None:
+    (repo / "yae_project.json").write_text('{}')
+    git(repo, "add", "yae_project.json")
+    original = commit(repo, "project")
+    yae(tmp_path, "clone", URL, "--workspace_dir", "one")
+    latest = commit(repo, "advanced")
+    yae(tmp_path, "clone", URL, "--workspace_dir", "two")
+    assert git(tmp_path / "one/math", "rev-parse", "HEAD") == original
+    assert git(tmp_path / "two/math", "rev-parse", "HEAD") == latest
+
+
+def test_explicit_configure_without_active_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import argparse
+    from yae.commands import configure
+    from yae.commands.base import CommandContext
+
+    member = tmp_path / "game"
+    member.mkdir()
+    (member / "yae_project.json").write_text("{}")
+    (tmp_path / "yae_workspace.json").write_text(json.dumps({"version": 1, "projects": ["game"]}))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(configure, "run_cmake_configure", lambda *args: None)
+    args = argparse.Namespace(command="configure", project="game")
+    configure.ConfigureCommand().run(CommandContext.from_args(args), args)
+    assert not (tmp_path / "compile_commands.json").is_symlink()

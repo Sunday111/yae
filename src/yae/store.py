@@ -21,7 +21,7 @@ from yae.github_link import parse_repo_path_from_url, versioned_repo_path
 _SHA = re.compile(r"[0-9a-fA-F]{40}")
 
 
-def _key(url: str) -> str:
+def repository_key(url: str) -> str:
     if url.startswith("file:///"):
         url = unquote(urlsplit(url).path)
     if Path(url).is_absolute():
@@ -59,7 +59,7 @@ class RepositoryStore:
 
     @contextmanager
     def _locked(self, url: str, *, create: bool = False) -> Iterator[Path]:
-        key = _key(url)
+        key = repository_key(url)
         root = self.data / "repositories"
         bare = root / f"{_digest(key)}.git"
         try:
@@ -75,7 +75,7 @@ class RepositoryStore:
                         Path(tmp).rename(bare)
                 if bare.is_symlink() or not bare.is_dir() or _git(bare, "rev-parse", "--is-bare-repository") != "true":
                     raise YaeError(f"Missing or invalid repository store for {url}")
-                if _key(_git(bare, "config", "--local", "--get", "remote.origin.url")) != key:
+                if repository_key(_git(bare, "config", "--local", "--get", "remote.origin.url")) != key:
                     raise YaeError(f"Unexpected origin in {bare}")
                 yield bare
         except OSError as error:
@@ -102,7 +102,7 @@ class RepositoryStore:
         if not (source / ".git").exists() or not source.resolve().is_relative_to(self.data):
             return False
         origin = _git(source, "config", "--local", "--get", "remote.origin.url", optional=True)
-        if not origin or _key(origin) != _key(url):
+        if not origin or repository_key(origin) != repository_key(url):
             return False
         candidates = [ref] if _SHA.fullmatch(ref) else [f"refs/remotes/origin/{ref}", f"refs/tags/{ref}"]
         for candidate in candidates:
@@ -122,7 +122,7 @@ class RepositoryStore:
                     raise YaeError(f"Expected a commit SHA, got {ref}")
                 return commit
         if refresh or not self._seed(bare, url, ref):
-            if self.offline and not Path(_key(url)).is_absolute():
+            if self.offline and not Path(repository_key(url)).is_absolute():
                 raise YaeError(f"Cannot fetch {url} {ref} offline")
             _git(bare, "fetch", "--update-shallow", "--no-tags", "--no-recurse-submodules", "origin", ref)
         commit = _git(bare, "rev-parse", "--verify", "FETCH_HEAD^{commit}")

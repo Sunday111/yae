@@ -38,5 +38,5 @@ class ConfigureCommand(Command):
             # A concurrent workspace use may have changed the active member during CMake.
             with exclusive(project.parent):
                 workspace = Workspace.find(project.parent)
-                if workspace is not None and workspace.active == project:
+                if workspace is not None and workspace.config.get("active_project") == project.name:
                     publish_database(project, get_build_dir(project, context.build_dir_override))
