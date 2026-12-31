@@ -190,7 +190,64 @@ def test_fetch_is_idempotent_and_reuses_unpack(tmp_path: Path) -> None:
     assert marker.stat().st_mtime_ns == first_mtime
 
 
-def test_fetch_rejects_checksum_mismatch(tmp_path: Path) -> None:
+@pytest.mark.parametrize("offline", [False, True])
+def test_workspaces_reuse_verified_archives_by_pin(tmp_path: Path, offline: bool) -> None:
+    triple = current_system_triple()
+    archive, sha = make_archive(tmp_path, {"header": "original"})
+    cache = tmp_path / "cache"
+    first = binary_module(tmp_path / "first", {triple: {"Url": archive.as_uri(), "Sha256": sha}})
+    BinaryArtifactFetcher(cache).ensure(first)
+    assert (cache / sha).read_bytes() == archive.read_bytes()
+    (first.binary_extract_dir(triple) / "header").write_text("edited")
+
+    missing = (tmp_path / "mirror.tar.gz").as_uri()
+    second = binary_module(tmp_path / "second", {triple: {"Url": missing, "Sha256": sha.upper()}})
+    BinaryArtifactFetcher(cache, offline).ensure(second)
+    assert (second.binary_extract_dir(triple) / "header").read_text() == "original"
+
+
+@pytest.mark.parametrize("with_cache", [False, True])
+def test_offline_requires_cached_archive_or_local_install(tmp_path: Path, with_cache: bool) -> None:
+    triple = current_system_triple()
+    archive, sha = make_archive(tmp_path, {"header": "original"})
+    module = binary_module(tmp_path / "mod", {triple: {"Url": archive.as_uri(), "Sha256": sha}})
+    offline = BinaryArtifactFetcher(tmp_path / "cache" if with_cache else None, offline=True)
+    with pytest.raises(FetchError, match="offline"):
+        offline.ensure(module)
+    BinaryArtifactFetcher().ensure(module)
+    offline.ensure(module)
+    assert not (tmp_path / "cache").exists()
+
+
+def test_corrupt_cache_requires_online_repair(tmp_path: Path) -> None:
+    triple = current_system_triple()
+    archive, sha = make_archive(tmp_path, {"header": "original"})
+    module = binary_module(tmp_path / "mod", {triple: {"Url": archive.as_uri(), "Sha256": sha}})
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / sha).write_bytes(b"corrupt")
+    with pytest.raises(FetchError, match="Checksum mismatch"):
+        BinaryArtifactFetcher(cache, offline=True).ensure(module)
+    assert not module.binary_extract_dir(triple).exists()
+    BinaryArtifactFetcher(cache).ensure(module)
+    assert (cache / sha).read_bytes() == archive.read_bytes()
+    assert (module.binary_extract_dir(triple) / "header").read_text() == "original"
+
+
+def test_cache_rejects_invalid_pin_and_symlink(tmp_path: Path) -> None:
+    triple = current_system_triple()
+    archive, sha = make_archive(tmp_path, {"header": "original"})
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / sha).symlink_to(archive)
+    for pin, message in [("../artifact.tar.gz", "Invalid SHA-256"), (sha, "symlink")]:
+        module = binary_module(tmp_path / "mod", {triple: {"Url": archive.as_uri(), "Sha256": pin}})
+        with pytest.raises(FetchError, match=message):
+            BinaryArtifactFetcher(cache).ensure(module)
+
+
+@pytest.mark.parametrize("with_cache", [False, True])
+def test_fetch_rejects_checksum_mismatch(tmp_path: Path, with_cache: bool) -> None:
     triple = current_system_triple()
     source = tmp_path / "src"
     source.mkdir()
@@ -199,7 +256,8 @@ def test_fetch_rejects_checksum_mismatch(tmp_path: Path) -> None:
     module = binary_module(tmp_path / "mod", {triple: {"Url": archive.as_uri(), "Sha256": wrong}})
 
     with pytest.raises(FetchError, match="Checksum mismatch"):
-        BinaryArtifactFetcher().ensure(module)
+        BinaryArtifactFetcher(tmp_path / "cache" if with_cache else None).ensure(module)
+    assert not (tmp_path / "cache" / wrong).exists()
     # A failed verification must leave nothing behind to be mistaken for a good unpack.
     assert not (module.binary_extract_dir(triple) / ".yae-binary-artifact").exists()
 
@@ -307,12 +365,17 @@ def test_fetch_does_not_restore_a_symlinked_previous_unpack(tmp_path: Path) -> N
     assert (outside / "unverified").read_text(encoding="utf-8") == "outside"
 
 
-def test_concurrent_fetches_share_one_install(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("shared_cache", [False, True])
+def test_concurrent_fetches_share_one_download(tmp_path: Path, monkeypatch, shared_cache: bool) -> None:
     triple = current_system_triple()
     source = tmp_path / "src"
     source.mkdir()
     archive, sha = make_archive(source, {"include/slang.h": "// hdr"})
     module = binary_module(tmp_path / "mod", {triple: {"Url": archive.as_uri(), "Sha256": sha}})
+    cache = tmp_path / "cache" if shared_cache else None
+    other = module
+    if shared_cache:
+        other = binary_module(tmp_path / "other", {triple: {"Url": archive.as_uri(), "Sha256": sha}})
     original_download = getattr(BinaryArtifactFetcher, "_BinaryArtifactFetcher__download")
     first_download_started = threading.Event()
     release_first_download = threading.Event()
@@ -328,11 +391,11 @@ def test_concurrent_fetches_share_one_install(tmp_path: Path, monkeypatch) -> No
 
     def second_fetch() -> None:
         second_fetch_started.set()
-        BinaryArtifactFetcher().ensure(module)
+        BinaryArtifactFetcher(cache).ensure(other)
 
     monkeypatch.setattr(BinaryArtifactFetcher, "_BinaryArtifactFetcher__download", slow_download)
     with ThreadPoolExecutor(max_workers=2) as executor:
-        first = executor.submit(BinaryArtifactFetcher().ensure, module)
+        first = executor.submit(BinaryArtifactFetcher(cache).ensure, module)
         assert first_download_started.wait(timeout=5)
         second = executor.submit(second_fetch)
         assert second_fetch_started.wait(timeout=5)
@@ -342,6 +405,7 @@ def test_concurrent_fetches_share_one_install(tmp_path: Path, monkeypatch) -> No
         second.result(timeout=5)
 
     assert download_count == 1
+    assert (other.binary_extract_dir(triple) / "include/slang.h").read_text() == "// hdr"
 
 
 def test_windows_lock_does_not_retry_permanent_errors(tmp_path: Path, monkeypatch) -> None:

@@ -8,10 +8,9 @@ from yae import yae_constants
 from yae.commands.base import Command
 from yae.commands.base import CommandContext
 from yae.commands.base import add_build_dir_argument
-from yae.commands.base import add_cloned_repositories_dir_argument
 from yae.commands.base import add_project_dir_argument
+from yae.commands.base import add_resolution_arguments
 from yae.commands.common import command_with_discrete_gpu
-from yae.commands.common import find_project_dir_by_run_target
 from yae.commands.common import get_build_dir
 from yae.commands.common import get_default_configuration
 from yae.errors import ProjectError
@@ -30,7 +29,7 @@ class RunCommand(Command):
 
     def add_arguments(self, parser: argparse.ArgumentParser) -> None:
         add_project_dir_argument(parser)
-        add_cloned_repositories_dir_argument(parser)
+        add_resolution_arguments(parser)
         add_build_dir_argument(parser)
         self._add_target_and_app_arguments(parser, "run")
 
@@ -38,7 +37,7 @@ class RunCommand(Command):
         self._normalize_target_and_app_arguments(args)
         # Runs before the "build" dependency, which otherwise fails with a cryptic
         # ninja error when asked to build a nonexistent or non-executable target.
-        project_dir = self._resolve_project_dir(context, args)
+        project_dir = context.project_dir()
         run_target = self._resolve_run_target(project_dir, args)
         module = context.resolve_project(project_dir).module_registry.find(run_target)
         if module is None or module.module_type != ModuleType.EXECUTABLE:
@@ -50,7 +49,7 @@ class RunCommand(Command):
 
     def run(self, context: CommandContext, args: argparse.Namespace) -> None:
         self._normalize_target_and_app_arguments(args)
-        project_dir = self._resolve_project_dir(context, args)
+        project_dir = context.project_dir()
         run_target = self._resolve_run_target(project_dir, args)
 
         app_args = args.app_args
@@ -59,24 +58,6 @@ class RunCommand(Command):
         logger.info("Running %s", app_path)
         command, environment = command_with_discrete_gpu([app_path.as_posix(), *app_args])
         os.execvpe(command[0], command, environment)
-
-    def _resolve_project_dir(self, context: CommandContext, args: argparse.Namespace) -> Path:
-        project_dir = context.try_project_dir()
-        if project_dir is not None:
-            return project_dir
-
-        run_target = getattr(args, "run_target", None)
-        if run_target:
-            cloned_repositories_dir = context.cloned_repositories_dir_for_discovery()
-            if cloned_repositories_dir is not None:
-                discovered = find_project_dir_by_run_target(cloned_repositories_dir, run_target)
-                if discovered is not None:
-                    # Pins the project on the shared context so the "build"/"configure"/
-                    # "generate" dependencies in this invocation resolve to it too.
-                    context.set_project_dir(discovered)
-                    return discovered
-
-        return context.project_dir()
 
     def _resolve_run_target(self, project_dir: Path, args: argparse.Namespace) -> str:
         default_configuration = get_default_configuration(project_dir)

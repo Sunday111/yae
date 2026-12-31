@@ -8,8 +8,8 @@ import sys
 from yae import yae_constants
 from yae.commands.base import CommandContext
 from yae.commands.base import add_build_dir_argument
-from yae.commands.base import add_cloned_repositories_dir_argument
 from yae.commands.base import add_project_dir_argument
+from yae.commands.base import add_resolution_arguments
 from yae.commands.common import command_with_discrete_gpu
 from yae.commands.common import get_build_dir
 from yae.commands.common import run_subprocess
@@ -32,7 +32,7 @@ class ProfileCommand(RunCommand):
 
     def add_arguments(self, parser: argparse.ArgumentParser) -> None:
         add_project_dir_argument(parser)
-        add_cloned_repositories_dir_argument(parser)
+        add_resolution_arguments(parser)
         add_build_dir_argument(parser)
         parser.add_argument("--output", type=Path, required=True, help="Directory for profile artifacts")
         parser.add_argument("--frequency", type=int, default=999, help="Samples per second")
@@ -65,7 +65,7 @@ class ProfileCommand(RunCommand):
 
     def run(self, context: CommandContext, args: argparse.Namespace) -> None:
         self._normalize_target_and_app_arguments(args)
-        project_dir = self._resolve_project_dir(context, args)
+        project_dir = context.project_dir()
         run_target = self._resolve_run_target(project_dir, args)
         build_dir = get_build_dir(project_dir, context.build_dir_override)
         application = build_dir / yae_constants.RUNTIME_OUTPUT_SUBDIR / run_target

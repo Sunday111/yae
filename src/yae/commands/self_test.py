@@ -5,7 +5,6 @@ import argparse
 
 from yae.commands.base import Command
 from yae.commands.base import CommandContext
-from yae.tests.self_test import run_self_test
 
 
 class SelfTestCommand(Command):
@@ -21,4 +20,5 @@ class SelfTestCommand(Command):
         )
 
     def run(self, context: CommandContext, args: argparse.Namespace) -> None:
+        from yae.tests.self_test import run_self_test
         run_self_test(args.yae_root.resolve())

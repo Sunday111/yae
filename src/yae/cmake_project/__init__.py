@@ -12,17 +12,15 @@ from yae.resolver import resolve_project
 
 def generate_project_files(
     project_dir: Path,
-    cloned_repositories_dir: Path | None = None,
-    show_clone_progress: bool = False,
     resolved_project: ResolvedProject | None = None,
 ) -> None:
     if resolved_project is None:
-        resolved_project = resolve_project(project_dir, cloned_repositories_dir, show_clone_progress=show_clone_progress)
+        resolved_project = resolve_project(project_dir)
     ctx = resolved_project.context
     module_registry = resolved_project.module_registry
 
-    with open(CMakeGenerator.make_file_path(ctx.root_dir), mode="w", encoding="utf-8") as file:
-        emit_root_project(CMakeGenerator(file), resolved_project)
+    with CMakeGenerator.output(ctx.root_dir) as gen:
+        emit_root_project(gen, resolved_project)
 
     for module in (module_registry.find(module_name) for module_name in module_registry.topological_sort()):
         if module is None:

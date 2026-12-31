@@ -4,29 +4,65 @@ _yae()
     local cur prev words cword split
     _init_completion -s || return
     local command='' pending='' word option kind i
-    local -A options=() kinds=() choices=() remainder=()
-    options[:]='-h --help -v --verbose --clone-progress'
-    kinds[clone:--cloned_repositories_dir]=directory
-    options[clone]='-h --help --cloned_repositories_dir'
+    local -A options=() kinds=() choices=() remainder=() commands=()
+    commands[:]='workspace clone lock update metadata tree generate configure build run profile test list git-status format tidy cleanup self-test'
+    options[:]='-h --help -v --verbose'
+    commands[workspace]='create add use list status sync remove'
+    options[workspace]='-h --help'
+    kinds[workspace:create:--project_dir]=directory
+    options[workspace:create]='-h --help --project_dir --locked --offline --frozen'
+    options[workspace:add]='-h --help --locked --offline --frozen'
+    options[workspace:use]='-h --help'
+    options[workspace:list]='-h --help'
+    options[workspace:status]='-h --help --json'
+    options[workspace:sync]='-h --help --locked --offline --frozen'
+    options[workspace:remove]='-h --help --apply'
+    kinds[clone:--workspace_dir]=directory
+    options[clone]='-h --help --workspace_dir --locked --offline --frozen'
+    kinds[lock:-p]=value
+    kinds[lock:--project]=value
+    kinds[lock:--project_dir]=directory
+    options[lock]='-h --help -p --project --project_dir --offline --dry-run'
+    kinds[update:-p]=value
+    kinds[update:--project]=value
+    kinds[update:--project_dir]=directory
+    kinds[update:--precise]=value
+    options[update]='-h --help -p --project --project_dir --offline --dry-run --all --precise'
+    kinds[metadata:-p]=value
+    kinds[metadata:--project]=value
+    kinds[metadata:--project_dir]=directory
+    kinds[metadata:--format-version]=value
+    choices[metadata:--format-version]=1
+    options[metadata]='-h --help -p --project --project_dir --locked --offline --frozen --format-version'
+    kinds[tree:-p]=value
+    kinds[tree:--project]=value
+    kinds[tree:--project_dir]=directory
+    kinds[tree:--invert]=value
+    options[tree]='-h --help -p --project --project_dir --locked --offline --frozen --invert'
+    kinds[generate:-p]=value
+    kinds[generate:--project]=value
     kinds[generate:--project_dir]=directory
-    kinds[generate:--cloned_repositories_dir]=directory
-    options[generate]='-h --help --project_dir --cloned_repositories_dir'
+    options[generate]='-h --help -p --project --project_dir --locked --offline --frozen'
+    kinds[configure:-p]=value
+    kinds[configure:--project]=value
     kinds[configure:--project_dir]=directory
-    kinds[configure:--cloned_repositories_dir]=directory
     kinds[configure:--build_dir]=directory
     remainder[configure]=1
-    options[configure]='-h --help --project_dir --cloned_repositories_dir --build_dir'
+    options[configure]='-h --help -p --project --project_dir --locked --offline --frozen --build_dir'
+    kinds[build:-p]=value
+    kinds[build:--project]=value
     kinds[build:--project_dir]=directory
-    kinds[build:--cloned_repositories_dir]=directory
     kinds[build:--build_dir]=directory
-    options[build]='-h --help --project_dir --cloned_repositories_dir --build_dir'
+    options[build]='-h --help -p --project --project_dir --workspace --locked --offline --frozen --build_dir'
+    kinds[run:-p]=value
+    kinds[run:--project]=value
     kinds[run:--project_dir]=directory
-    kinds[run:--cloned_repositories_dir]=directory
     kinds[run:--build_dir]=directory
     remainder[run]=1
-    options[run]='-h --help --project_dir --cloned_repositories_dir --build_dir'
+    options[run]='-h --help -p --project --project_dir --locked --offline --frozen --build_dir'
+    kinds[profile:-p]=value
+    kinds[profile:--project]=value
     kinds[profile:--project_dir]=directory
-    kinds[profile:--cloned_repositories_dir]=directory
     kinds[profile:--build_dir]=directory
     kinds[profile:--output]=directory
     kinds[profile:--frequency]=value
@@ -35,21 +71,21 @@ _yae()
     choices[profile:--call-graph]='fp dwarf'
     kinds[profile:--perf]=value
     remainder[profile]=1
-    options[profile]='-h --help --project_dir --cloned_repositories_dir --build_dir --output --frequency --event --call-graph --perf --overwrite'
+    options[profile]='-h --help -p --project --project_dir --locked --offline --frozen --build_dir --output --frequency --event --call-graph --perf --overwrite'
+    kinds[test:-p]=value
+    kinds[test:--project]=value
     kinds[test:--project_dir]=directory
-    kinds[test:--cloned_repositories_dir]=directory
     kinds[test:--build_dir]=directory
     kinds[test:-j]=value
     kinds[test:--jobs]=value
     kinds[test:-R]=value
     kinds[test:--tests-regex]=value
-    options[test]='-h --help --project_dir --cloned_repositories_dir --build_dir -j --jobs -R --tests-regex'
+    options[test]='-h --help -p --project --project_dir --workspace --locked --offline --frozen --build_dir -j --jobs -R --tests-regex'
+    kinds[list:-p]=value
+    kinds[list:--project]=value
     kinds[list:--project_dir]=directory
-    kinds[list:--cloned_repositories_dir]=directory
-    options[list]='-h --help --project_dir --cloned_repositories_dir -e --executables -l --libraries --project --support --external --all --plain'
-    kinds[git-status:--project_dir]=directory
-    kinds[git-status:--cloned_repositories_dir]=directory
-    options[git-status]='-h --help --project_dir --cloned_repositories_dir --all'
+    options[list]='-h --help -p --project --project_dir --locked --offline --frozen -e --executables -l --libraries --local --support --external --all --plain'
+    options[git-status]='-h --help --all'
     kinds[format:--repository_dir]=directory
     kinds[format:--project_dir]=directory
     kinds[format:--tool]=value
@@ -60,11 +96,13 @@ _yae()
     kinds[tidy:--tool]=value
     remainder[tidy]=1
     options[tidy]='-h --help --repository_dir --project_dir --build_dir --all --tool'
+    kinds[cleanup:-p]=value
+    kinds[cleanup:--project]=value
     kinds[cleanup:--project_dir]=directory
-    options[cleanup]='-h --help --project_dir'
+    kinds[cleanup:--build_dir]=directory
+    options[cleanup]='-h --help -p --project --project_dir --build_dir'
     kinds[self-test:--yae-root]=directory
     options[self-test]='-h --help --yae-root'
-    local commands='clone generate configure build run profile test list git-status format tidy cleanup self-test'
     for ((i = 1; i < cword; i++)); do
         word=${words[i]}
         if [[ $pending ]]; then
@@ -77,9 +115,9 @@ _yae()
             if [[ ${kinds[$command:$option]-} && $word != *=* ]]; then
                 pending=$option
             fi
-        elif [[ ! $command ]]; then
-            [[ ${options[$word]-} ]] || return 0
-            command=$word
+        elif [[ ${commands[${command:-:}]-} ]]; then
+            command=${command:+$command:}$word
+            [[ ${options[$command]-} ]] || return 0
         elif [[ ${remainder[$command]-} ]]; then
             return 0
         fi
@@ -97,8 +135,8 @@ _yae()
     fi
     if [[ $cur == -* ]]; then
         mapfile -t COMPREPLY < <(compgen -W "${options[${command:-:}]}" -- "$cur")
-    elif [[ ! $command ]]; then
-        mapfile -t COMPREPLY < <(compgen -W "$commands" -- "$cur")
+    elif [[ ${commands[${command:-:}]-} ]]; then
+        mapfile -t COMPREPLY < <(compgen -W "${commands[${command:-:}]}" -- "$cur")
     fi
     return 0
 }

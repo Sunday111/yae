@@ -5,8 +5,8 @@ import argparse
 from yae.commands.base import Command
 from yae.commands.base import CommandContext
 from yae.commands.base import add_build_dir_argument
-from yae.commands.base import add_cloned_repositories_dir_argument
 from yae.commands.base import add_project_dir_argument
+from yae.commands.base import add_resolution_arguments
 from yae.commands.common import get_build_dir
 from yae.commands.common import get_default_configuration
 from yae.commands.common import run_subprocess
@@ -23,8 +23,8 @@ class BuildCommand(Command):
     wants_log = True
 
     def add_arguments(self, parser: argparse.ArgumentParser) -> None:
-        add_project_dir_argument(parser)
-        add_cloned_repositories_dir_argument(parser)
+        add_project_dir_argument(parser, workspace=True)
+        add_resolution_arguments(parser)
         add_build_dir_argument(parser)
         parser.add_argument("targets", nargs="*", help="Targets to build instead of default build targets")
 

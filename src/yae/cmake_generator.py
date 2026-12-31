@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from io import StringIO
 from typing import Iterable, Iterator, TextIO
 from pathlib import Path
+from uuid import uuid4
 
 
 class CMakeGenerator:
@@ -13,6 +14,23 @@ class CMakeGenerator:
 
     def __init__(self, file: TextIO) -> None:
         self.__file = file
+
+    @classmethod
+    @contextmanager
+    def output(cls, directory: Path) -> Iterator[CMakeGenerator]:
+        """Publish complete CMake files, leaving identical shared modules untouched."""
+        path = cls.make_file_path(directory)
+        contents = StringIO()
+        yield cls(contents)
+        data = contents.getvalue().encode("utf-8")
+        if path.is_file() and path.read_bytes() == data:
+            return
+        temporary = path.with_name(f".{path.name}.{uuid4().hex}")
+        try:
+            temporary.write_bytes(data)
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     @contextmanager
     def if_enabled(self, option: str | None) -> Iterator[CMakeGenerator]:

@@ -6,23 +6,20 @@ from pathlib import Path
 
 import pytest
 
+from yae import cli
 from yae.cli import create_parser
 from yae.commands import create_commands
 from yae.commands.base import CommandContext
 from yae.commands.build import BuildCommand
-from yae.commands.common import find_cloned_project_dirs
-from yae.commands.common import find_executable_module
-from yae.commands.common import find_project_dir_by_run_target
+from yae.commands.cleanup import CleanupCommand
+from yae.resolver import resolve_project
+from yae.commands.configure import ConfigureCommand
 from yae.commands.run import RunCommand
 from yae.errors import ProjectError
-from yae.settings import CLONED_REPOSITORIES_DIR_ENV
-from yae.settings import PROJECT_DIR_ENV
 
 
-def context_for(project_dir: Path | None = None, cloned_repositories_dir: Path | None = None) -> CommandContext:
-    return CommandContext.from_args(
-        argparse.Namespace(project_dir=project_dir, cloned_repositories_dir=cloned_repositories_dir)
-    )
+def context_for(project_dir: Path | None = None) -> CommandContext:
+    return CommandContext.from_args(argparse.Namespace(project_dir=project_dir))
 
 
 def write_json(path: Path, value: dict) -> None:
@@ -51,46 +48,124 @@ def write_project_with_local_support(project_dir: Path) -> None:
     )
 
 
-def test_project_dir_uses_env_fallback(tmp_path: Path, monkeypatch) -> None:
-    project_dir = tmp_path / "project"
-    project_dir.mkdir()
-    (project_dir / "yae_project.json").write_text("{}", encoding="utf-8")
-
-    unrelated_cwd = tmp_path / "somewhere-else"
-    unrelated_cwd.mkdir()
-    monkeypatch.chdir(unrelated_cwd)
-    monkeypatch.setenv(PROJECT_DIR_ENV, project_dir.as_posix())
-
-    assert context_for().project_dir() == project_dir.resolve()
+def workspace(root: Path, *projects: str) -> None:
+    write_json(root / "yae_workspace.json", {
+        "version": 1, "projects": list(projects), "active_project": projects[0], "overrides": {},
+    })
+    for member in projects:
+        write_project_with_local_support(root / member)
+        write_json(root / member / "yae.lock.json", {"version": 1, "repositories": {}})
 
 
-def test_project_dir_cli_override_wins_over_env(tmp_path: Path, monkeypatch) -> None:
-    env_project_dir = tmp_path / "env-project"
-    env_project_dir.mkdir()
-    (env_project_dir / "yae_project.json").write_text("{}", encoding="utf-8")
+def test_always_select_active_project_unless_overridden(tmp_path: Path, monkeypatch) -> None:
+    workspace(tmp_path, "first", "second")
+    second = tmp_path / "second"
+    monkeypatch.chdir(second / "src")
+    monkeypatch.setenv("YAE_PROJECT_DIR", str(second))
+    monkeypatch.setenv("YAE_CLONED_REPOSITORIES_DIR", str(second))
+    parser = create_parser(create_commands())
+    context = CommandContext.from_args(parser.parse_args(["build"]))
+    assert context.project_dir() == tmp_path / "first"
+    for selector in ("-p", "--project"):
+        args = parser.parse_args(["list", selector, "second", "--all"])
+        assert CommandContext.from_args(args).project_dir() == second
+    monkeypatch.chdir(tmp_path.parent)
+    assert context_for(second).project_dir() == second
 
-    cli_project_dir = tmp_path / "cli-project"
-    cli_project_dir.mkdir()
-    (cli_project_dir / "yae_project.json").write_text("{}", encoding="utf-8")
 
-    monkeypatch.setenv(PROJECT_DIR_ENV, env_project_dir.as_posix())
-
-    assert context_for(project_dir=cli_project_dir).project_dir() == cli_project_dir.resolve()
-
-
-def test_project_dir_raises_when_nothing_found(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.delenv(PROJECT_DIR_ENV, raising=False)
+def test_reject_unregistered_and_standalone_projects(tmp_path: Path, monkeypatch) -> None:
+    write_project_with_local_support(tmp_path / "other")
+    with pytest.raises(ProjectError, match="workspace"):
+        context_for(tmp_path / "other").project_dir()
+    workspace(tmp_path, "first")
+    with pytest.raises(ProjectError, match="not registered"):
+        context_for(tmp_path / "other").project_dir()
     monkeypatch.chdir(tmp_path)
+    (tmp_path / "first").rename(tmp_path / "moved")
+    with pytest.raises(ProjectError, match="Missing workspace project"):
+        cli.log_path(context_for(), [BuildCommand()])
+    assert not (tmp_path / "first").exists()
+    with pytest.raises(ProjectError, match="Unknown workspace project"):
+        CommandContext.from_args(argparse.Namespace(project="other")).project_dir()
 
+
+@pytest.mark.parametrize("option,locked,offline", [
+    ("--locked", True, False), ("--offline", False, True), ("--frozen", True, True),
+])
+def test_member_resolution_is_cached(tmp_path, monkeypatch, option, locked, offline) -> None:
+    workspace(tmp_path, "app")
+    args = create_parser(create_commands()).parse_args(["build", "--project_dir", str(tmp_path / "app"), option])
+    context = CommandContext.from_args(args)
+    calls = []
+
+    def resolve(path, **options):
+        calls.append((path, options))
+        return object()
+
+    monkeypatch.setattr("yae.resolution.resolve_member", resolve)
+    assert context.resolve_project(context.project_dir()) is context.resolve_project(context.project_dir())
+    assert calls == [(tmp_path / "app", {"locked": locked, "offline": offline})]
+
+
+@pytest.mark.parametrize("command", ["build", "test"])
+def test_all_members_use_separate_invocations(tmp_path, monkeypatch, command) -> None:
+    workspace(tmp_path, "first", "second")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.argv", ["yae", command, "--workspace", "--frozen"])
+    calls = []
+    monkeypatch.setattr(cli, "configure_logging", lambda **kwargs: None)
+    monkeypatch.setattr(cli, "run_commands", lambda plan, context, args: calls.append(
+        (context.project_dir(), context.locked, context.offline, [step.name for step in plan])
+    ))
+    cli.main()
+    assert calls == [
+        (tmp_path / name, True, True, ["generate", "configure", command]) for name in ("first", "second")
+    ]
+    with pytest.raises(ProjectError, match="--build_dir"):
+        CommandContext.from_args(argparse.Namespace(build_dir=tmp_path / "shared")).members()
+
+
+def test_cli_rejects_conflicting_selectors_and_legacy_clone_path() -> None:
+    parser = create_parser(create_commands())
+    for flags in (["-p", "app", "--workspace"], ["--project", "app", "--project_dir", "."],
+                  ["--cloned_repositories_dir", "/tmp/repos"]):
+        with pytest.raises(SystemExit):
+            parser.parse_args(["build", *flags])
+
+
+def test_publish_database_only_after_configuring_active_member(tmp_path, monkeypatch) -> None:
+    workspace(tmp_path, "first", "second")
+    calls = []
+    monkeypatch.setattr("yae.commands.configure.run_cmake_configure", lambda *args: None)
+    monkeypatch.setattr("yae.commands.configure.publish_database", lambda *args: calls.append(args))
+    for command, member in [("configure", "second"), ("profile", "first"), ("build", "first")]:
+        ConfigureCommand().run(context_for(tmp_path / member), argparse.Namespace(command=command))
+    assert calls == [(tmp_path / "first", tmp_path / "first" / "build")]
+
+
+def test_cleanup_requires_matching_cmake_cache(tmp_path, monkeypatch) -> None:
+    workspace(tmp_path, "app")
+    project = tmp_path / "app"
+    build = project / "build"
+    build.mkdir()
+    cache = build / "CMakeCache.txt"
+    calls = []
+    monkeypatch.setattr("yae.commands.cleanup.run_subprocess", calls.append)
+    context = context_for(project)
+    cache.write_text(f"CMAKE_HOME_DIRECTORY:INTERNAL={tmp_path}\nCMAKE_CACHEFILE_DIR:INTERNAL={build}\n")
     with pytest.raises(ProjectError):
-        context_for().project_dir()
+        CleanupCommand().run(context, argparse.Namespace())
+    assert not calls
+    cache.write_text(f"CMAKE_HOME_DIRECTORY:INTERNAL={project}\nCMAKE_CACHEFILE_DIR:INTERNAL={build}\n")
+    CleanupCommand().run(context, argparse.Namespace())
+    assert calls == [["cmake", "--build", str(build), "--target", "clean"]]
 
 
 def test_find_executable_module_returns_executable(tmp_path: Path) -> None:
     project_dir = tmp_path / "project"
     write_project_with_local_support(project_dir)
 
-    module = find_executable_module(project_dir, None, "app")
+    module = resolve_project(project_dir).module_registry.find("app")
 
     assert module is not None
     assert module.name == "app"
@@ -98,7 +173,7 @@ def test_find_executable_module_returns_executable(tmp_path: Path) -> None:
 
 def test_run_validation_builds_the_configured_run_target(tmp_path: Path) -> None:
     project_dir = tmp_path / "project"
-    write_project_with_local_support(project_dir)
+    workspace(tmp_path, "project")
     project_config = json.loads((project_dir / "yae_project.json").read_text(encoding="utf-8"))
     project_config["default_configuration"] = {"run_target": "app", "build_targets": ["applib"]}
     write_json(project_dir / "yae_project.json", project_config)
@@ -118,117 +193,15 @@ def test_run_validation_builds_the_configured_run_target(tmp_path: Path) -> None
     assert args.run_target == "app"
 
 
-def test_find_executable_module_rejects_library(tmp_path: Path) -> None:
+def test_library_has_project_origin(tmp_path: Path) -> None:
     project_dir = tmp_path / "project"
     write_project_with_local_support(project_dir)
 
-    assert find_executable_module(project_dir, None, "applib") is None
+    assert resolve_project(project_dir).module_origins["applib"].value == "project"
 
 
 def test_find_executable_module_returns_none_for_unknown_name(tmp_path: Path) -> None:
     project_dir = tmp_path / "project"
     write_project_with_local_support(project_dir)
 
-    assert find_executable_module(project_dir, None, "does-not-exist") is None
-
-
-def test_cloned_repositories_dir_for_discovery_prefers_cli_override(tmp_path: Path, monkeypatch) -> None:
-    cli_dir = tmp_path / "cli"
-    env_dir = tmp_path / "env"
-    monkeypatch.setenv(CLONED_REPOSITORIES_DIR_ENV, env_dir.as_posix())
-
-    assert context_for(cloned_repositories_dir=cli_dir).cloned_repositories_dir_for_discovery() == cli_dir.resolve()
-
-
-def test_cloned_repositories_dir_for_discovery_falls_back_to_env(tmp_path: Path, monkeypatch) -> None:
-    env_dir = tmp_path / "env"
-    monkeypatch.setenv(CLONED_REPOSITORIES_DIR_ENV, env_dir.as_posix())
-
-    assert context_for().cloned_repositories_dir_for_discovery() == env_dir.resolve()
-
-
-def test_cloned_repositories_dir_for_discovery_returns_none_without_source(monkeypatch) -> None:
-    monkeypatch.delenv(CLONED_REPOSITORIES_DIR_ENV, raising=False)
-
-    assert context_for().cloned_repositories_dir_for_discovery() is None
-
-
-def test_find_project_dir_by_run_target_finds_cloned_project(tmp_path: Path) -> None:
-    cloned_repositories_dir = tmp_path / "cloned_repositories"
-    project_dir = cloned_repositories_dir / "SomeOwner" / "some-repo" / "main"
-    write_project_with_local_support(project_dir)
-
-    assert find_project_dir_by_run_target(cloned_repositories_dir, "app") == project_dir
-
-
-def test_find_project_dir_by_run_target_returns_none_when_no_match(tmp_path: Path) -> None:
-    cloned_repositories_dir = tmp_path / "cloned_repositories"
-    project_dir = cloned_repositories_dir / "SomeOwner" / "some-repo" / "main"
-    write_project_with_local_support(project_dir)
-
-    assert find_project_dir_by_run_target(cloned_repositories_dir, "does-not-exist") is None
-
-
-def test_find_project_dir_by_run_target_returns_none_for_missing_root(tmp_path: Path) -> None:
-    assert find_project_dir_by_run_target(tmp_path / "does-not-exist", "app") is None
-
-
-def test_find_project_dir_by_run_target_ignores_build_and_cloned_repositories_dirs(tmp_path: Path) -> None:
-    cloned_repositories_dir = tmp_path / "cloned_repositories"
-    project_dir = cloned_repositories_dir / "SomeOwner" / "some-repo" / "main"
-    write_project_with_local_support(project_dir)
-
-    # A decoy executable module file sitting under generated/fetched directories
-    # must not count as a locally declared module.
-    write_json(
-        project_dir / "build" / "decoy" / "decoy.module.json",
-        {"ModuleType": "Executable", "Dependencies": {"Public": [], "Private": []}},
-    )
-    write_json(
-        project_dir / "cloned_repositories" / "decoy2" / "decoy2.module.json",
-        {"ModuleType": "Executable", "Dependencies": {"Public": [], "Private": []}},
-    )
-
-    assert find_project_dir_by_run_target(cloned_repositories_dir, "decoy") is None
-    assert find_project_dir_by_run_target(cloned_repositories_dir, "decoy2") is None
-
-
-def test_find_project_dir_by_run_target_raises_when_ambiguous(tmp_path: Path) -> None:
-    cloned_repositories_dir = tmp_path / "cloned_repositories"
-    write_project_with_local_support(cloned_repositories_dir / "OwnerA" / "repo-a" / "main")
-    write_project_with_local_support(cloned_repositories_dir / "OwnerB" / "repo-b" / "main")
-
-    with pytest.raises(ProjectError):
-        find_project_dir_by_run_target(cloned_repositories_dir, "app")
-
-
-def test_find_cloned_project_dirs_finds_every_checkout(tmp_path: Path) -> None:
-    cloned_repositories_dir = tmp_path / "cloned_repositories"
-    project_a = cloned_repositories_dir / "OwnerA" / "repo-a" / "main"
-    project_b = cloned_repositories_dir / "OwnerB" / "repo-b" / "v1.0"
-    write_project_with_local_support(project_a)
-    write_project_with_local_support(project_b)
-
-    assert find_cloned_project_dirs(cloned_repositories_dir) == [project_a, project_b]
-
-
-def test_find_cloned_project_dirs_finds_ref_qualified_checkouts(tmp_path: Path) -> None:
-    cloned_repositories_dir = tmp_path / "cloned_repositories"
-    project_dir = cloned_repositories_dir / "OwnerA" / "repo-a" / "main"
-    write_project_with_local_support(project_dir)
-
-    # A checkout at the shallower `owner/repo` depth is not a valid checkout in
-    # the unified `{owner/repo}/{ref}` layout and must not be picked up.
-    write_json(cloned_repositories_dir / "OwnerB" / "repo-b" / "yae_project.json", {"name": "Shallow"})
-    # Neither is a checkout nested more deeply (e.g. a dependency fetched under
-    # another checkout's own cloned-repositories directory).
-    write_json(
-        cloned_repositories_dir / "OwnerA" / "repo-a" / "main" / "cloned_repositories" / "OwnerC" / "repo-c" / "main" / "yae_project.json",
-        {"name": "Nested"},
-    )
-
-    assert find_cloned_project_dirs(cloned_repositories_dir) == [project_dir]
-
-
-def test_find_cloned_project_dirs_returns_empty_for_missing_root(tmp_path: Path) -> None:
-    assert find_cloned_project_dirs(tmp_path / "does-not-exist") == []
+    assert resolve_project(project_dir).module_registry.find("does-not-exist") is None

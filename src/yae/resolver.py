@@ -5,8 +5,6 @@ from enum import Enum
 from pathlib import Path
 import itertools
 
-from yae.binary_artifact_fetcher import BinaryArtifactFetcher
-from yae.cloned_repository_registry import ClonedRepositoryRegistry
 from yae.errors import FetchError
 from yae.errors import ModuleGraphError
 from yae.github_link import GitHubLink
@@ -36,6 +34,12 @@ class ResolvedProject:
     packages: list[Package]
     module_registry: ModuleRegistry
     module_origins: dict[str, ModuleOrigin]
+
+    def binaries(self) -> list[Module]:
+        options = self.context.project_config.build_options
+        return [module for key in self.module_registry.topological_sort()
+                if (module := self.module_registry.find(key)) and module.module_type == ModuleType.BINARY
+                and (not module.build_option or options.get(module.build_option, True))]
 
     @property
     def support_package(self) -> Package:
@@ -74,7 +78,7 @@ def gather_packages(ctx: GlobalContext, fetcher: RepositoryFetcher) -> list[Pack
             if not fetcher.ensure(link.subdir, link.url, link.tag):
                 raise FetchError(f"Failed to fetch: {link.url}. Check it exists and has {link.tag} branch or tag")
 
-            repo_root = ctx.project_config.cloned_repositories_dir / link.subdir
+            repo_root = ctx.checkout_paths[link.subdir]
             for package in Package.glob_in(repo_root):
                 if package.name in available_packages:
                     raise ModuleGraphError(f"Duplicate package name across checkouts: {package.name}")
@@ -109,7 +113,6 @@ def gather_modules(
     module_registry = ModuleRegistry()
     module_origins: dict[str, ModuleOrigin] = {}
     add_module_errors: list[str] = []
-    binary_fetcher = BinaryArtifactFetcher()
     options = ctx.project_config.build_options
     declared: set[str] = set()
     clone_options: dict[Path, str | None] = {}
@@ -132,7 +135,7 @@ def gather_modules(
                 if previous != module.build_option:
                     raise ModuleGraphError(f"Conflicting BuildOption values for checkout {module.local_path}")
             if module.build_option is None or options.get(module.build_option, True):
-                if module.module_type in (ModuleType.GITCLONE, ModuleType.BINARY):
+                if module.module_type == ModuleType.GITCLONE:
                     to_fetch.append(module)
 
     unknown = options.keys() - declared
@@ -145,11 +148,6 @@ def gather_modules(
                 add_module_errors.append(
                     f"Failed to clone this uri: {module.git_url}. Check it exists and has {module.git_tag} branch or tag"
                 )
-        else:
-            try:
-                binary_fetcher.ensure(module)
-            except FetchError as err:
-                add_module_errors.append(str(err))
 
     if add_module_errors:
         for error in add_module_errors:
@@ -162,35 +160,13 @@ def gather_modules(
 def get_package_origin(ctx: GlobalContext, package: Package) -> ModuleOrigin:
     if package.name == YAE_SUPPORT_PACKAGE_NAME:
         return ModuleOrigin.SUPPORT
-    is_nested_external_package = (
-        ctx.project_config.cloned_repositories_dir.is_relative_to(ctx.root_dir)
-        and package.root_dir.is_relative_to(ctx.project_config.cloned_repositories_dir)
-    )
-    if (
-        package.root_dir.is_relative_to(ctx.root_dir)
-        and not package.root_dir.is_relative_to(ctx.project_config.default_cloned_repositories_dir)
-        and not is_nested_external_package
-    ):
-        return ModuleOrigin.PROJECT
-    return ModuleOrigin.EXTERNAL
+    return ModuleOrigin.PROJECT if package.root_dir.is_relative_to(ctx.root_dir) else ModuleOrigin.EXTERNAL
 
 
-def resolve_project(
-    project_dir: Path,
-    cloned_repositories_dir: Path | None = None,
-    show_clone_progress: bool = False,
-) -> ResolvedProject:
-    if not project_dir.is_absolute():
-        project_dir = project_dir.absolute()
-    project_dir = project_dir.resolve()
-
-    ctx = GlobalContext(
-        project_root=project_dir,
-        cloned_repositories_dir=cloned_repositories_dir,
-        show_clone_progress=show_clone_progress,
-    )
-    repo_registry = ClonedRepositoryRegistry(ctx)
-    fetcher = RepositoryFetcher(ctx, repo_registry)
+def resolve_project(project_dir: Path, provider: RepositoryFetcher | None = None) -> ResolvedProject:
+    ctx = GlobalContext(project_dir)
+    fetcher = provider or RepositoryFetcher()
+    ctx.checkout_paths = fetcher.paths
     packages = gather_packages(ctx, fetcher)
     module_registry, module_origins = gather_modules(ctx, packages, fetcher)
 

@@ -30,7 +30,7 @@ def test_invalid_project_options(tmp_path: Path, options: object) -> None:
     write(project / "yae-support.package.json", {})
     write(project / "lib/lib.module.json", {"ModuleType": "Library", "BuildOption": "FEATURE"})
     with pytest.raises(ModuleGraphError, match="option"):
-        generate_project_files(project, tmp_path / "repos")
+        generate_project_files(project)
 
 
 def test_shared_module_is_independent_of_build_options(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -82,20 +82,21 @@ def test_shared_module_is_independent_of_build_options(tmp_path: Path, monkeypat
         return True
 
     monkeypatch.setattr(RepositoryFetcher, "ensure", ensure)
+    write(tmp_path / ".yae/project.json", {"example/vendor/main": "repos/example/vendor/main"})
 
     def compile_app(*flags: str) -> None:
-        subprocess.run(["cmake", "-S", project, "-B", build, f"-DYAE_CLONED_REPOSITORIES_DIR={repos}", *flags],
+        subprocess.run(["cmake", "-S", project, "-B", build, *flags],
                        check=True)
         subprocess.run(["cmake", "--build", build, "--target", "app"], check=True)
 
     write(project / "yae_project.json", {**config, "build_options": {"WITH_VENDOR": False, "APP_UI": False}})
-    generate_project_files(project, repos)
+    generate_project_files(project)
     assert not fetched
     compile_app("-DWITH_VENDOR=ON", "-DAPP_UI=ON")
     app = (project / "app/CMakeLists.txt").read_bytes()
 
     write(project / "yae_project.json", config)
-    generate_project_files(project, repos)
+    generate_project_files(project)
     assert fetched == [Path("example/vendor/main")]
     assert app == (project / "app/CMakeLists.txt").read_bytes()
     root = (project / "CMakeLists.txt").read_text(encoding="utf-8")
@@ -137,7 +138,7 @@ def test_disabled_binary_and_staging_are_conditionally_declared(tmp_path: Path) 
         "ModuleType": "Library", "BuildOption": "WITH_SDK", "CopyDirectoriesAfterBuild": ["content"],
     })
     (project / "addon/content").mkdir()
-    generate_project_files(project, tmp_path / "repos")
+    generate_project_files(project)
     root = (project / "CMakeLists.txt").read_text(encoding="utf-8")
     blocks = [part.split("endif()", 1)[0] for part in root.split("if(WITH_SDK)")[1:]]
     assert any("find_package(sdk CONFIG REQUIRED" in block for block in blocks)
@@ -152,4 +153,4 @@ def test_checkout_cannot_depend_on_discovery_order(tmp_path: Path) -> None:
     write(project / "a.module.json", {**module, "BuildOption": "WITH_VENDOR"})
     write(project / "b.module.json", module)
     with pytest.raises(ModuleGraphError, match="Conflicting BuildOption"):
-        generate_project_files(project, tmp_path / "repos")
+        generate_project_files(project)

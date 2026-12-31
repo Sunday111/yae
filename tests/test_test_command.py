@@ -12,6 +12,9 @@ from yae.commands.test import TestCommand
 def _project(tmp_path: Path, build_dir: str = "build") -> Path:
     project_dir = tmp_path / "proj"
     project_dir.mkdir()
+    (tmp_path / "yae_workspace.json").write_text(
+        json.dumps({"version": 1, "projects": ["proj"], "active_project": "proj", "overrides": {}})
+    )
     (project_dir / "yae_project.json").write_text(
         json.dumps({"name": "TestProject", "default_configuration": {"build_dir": build_dir}}),
         encoding="utf-8",

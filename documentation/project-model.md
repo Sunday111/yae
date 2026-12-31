@@ -3,8 +3,8 @@
 A YAE project is a directory with a `yae_project.json` file and one or more `*.package.json` files. Packages point at
 module directories, and modules (`*.module.json`) describe libraries, executables, or git-cloned CMake dependencies.
 
-Generated `CMakeLists.txt` files are committed project files and must remain usable on another machine without the YAE
-tool present. YAE generates and fetches; CMake configures and builds. See [Generated CMake](generated-cmake.md).
+Each project belongs to a [workspace](repositories.md) and commits its own `yae.lock.json` alongside
+the generated `CMakeLists.txt` files. [Plain CMake](generated-cmake.md) can build a populated workspace.
 
 ## `yae_project.json`
 
@@ -12,14 +12,14 @@ The project root file.
 
 ```json
 {
-    "name": "verlet_cuda",
+    "name": "demo",
     "cpp": { "standard": "20" },
     "enable_lto_globally": true,
     "yae_support": { "link": "https://github.com/Sunday111/yae-support main" },
     "default_configuration": {
         "build_dir": "build",
-        "build_targets": ["verlet_cuda"],
-        "run_target": "verlet_cuda",
+        "build_targets": ["demo_app"],
+        "run_target": "demo_app",
         "cmake_definitions": { "CMAKE_BUILD_TYPE": "Release" }
     }
 }
@@ -27,7 +27,7 @@ The project root file.
 
 | Key | Meaning |
 | --- | --- |
-| `name` | CMake project name. |
+| `name` | CMake project name. For a worktree created from an external checkout this also names the new project directory. |
 | `cpp.standard` | C++ standard (e.g. `"20"`). |
 | `enable_lto_globally` | Optional. Enable/disable link-time optimization for the whole project. |
 | `build_options` | Optional. Fix declared boolean options for every build of this project. See [Optional modules](#optional-modules). |
@@ -43,7 +43,7 @@ A package names a module directory and declares package dependencies (fetched fr
     "modules_dir": "src",
     "dependencies": {
         "packages": [
-            { "link": "https://github.com/Sunday111/klgl main", "packages": ["klgl"] }
+            { "link": "https://github.com/owner/math main", "packages": ["math"] }
         ]
     }
 }
@@ -63,10 +63,9 @@ A module is a library, executable, or git-cloned dependency. The file name (minu
 {
     "ModuleType": "Executable",
     "Dependencies": {
-        "Public": ["fmtlib", "edt", "klgl"],
+        "Public": ["math"],
         "Private": []
     },
-    "ExtraCMakeFiles": ["add_cuda"],
     "CopyDirectoriesAfterBuild": ["content"]
 }
 ```
@@ -77,7 +76,8 @@ A module is a library, executable, or git-cloned dependency. The file name (minu
 | --- | --- |
 | `Library` | A static library (or an `INTERFACE` library if it has no `.cpp` sources). |
 | `Executable` | An executable target. |
-| `GitClone` | An external CMake dependency fetched from git and added via `add_subdirectory`. |
+| `GitClone` | An external CMake dependency fetched from Git and added via `add_subdirectory`. |
+| `Binary` | A prebuilt package selected by host platform. Each `Artifacts` entry supplies a `Url` and `Sha256`. |
 
 ### Common fields
 
@@ -126,7 +126,8 @@ Each key must be a CMake identifier declared by a module in `BuildOption` or `CM
 and underscores, start with a letter or underscore and avoid boolean constants such as `ON`. A project value takes
 precedence over cached values and `-D`. Remove the key to restore the build directory's choice. YAE skips downloads
 of `GitClone` and `Binary` modules gated by a project value of `false`. It still resolves package manifests and checks
-the full dependency graph. Shared modules generate the same CMake files for all consuming projects.
+the full dependency graph. When the selected dependencies change, run `yae lock` in the project’s workspace
+to reconcile the lockfile. Shared modules generate the same CMake files for all consuming projects.
 
 ### Copying directories after build
 
@@ -168,7 +169,7 @@ is restored from the declared source on the next build.
 | Field | Meaning |
 | --- | --- |
 | `GitUrl` / `GitTag` | Repository URL and ref to fetch. |
-| `LocalPath` | Checkout path for non-GitHub URLs. GitHub URLs derive a versioned path automatically — see [Repositories](repositories.md#versioned-checkout-paths). |
+| `LocalPath` | Logical path for a non-GitHub dependency. GitHub dependencies derive their identity from the URL. See [workspace layout](repositories.md#layout). |
 | `CMakeFilePath` | Subdirectory containing the dependency's `CMakeLists.txt`, if not at its root. |
 
 Source files under a module directory are discovered by suffix: `.cpp`/`.hpp` (C++) and `.cu` (CUDA). A library with

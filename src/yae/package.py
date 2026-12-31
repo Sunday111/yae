@@ -63,7 +63,7 @@ class Package:
 
     @classmethod
     def glob_files_in(cls, root: Path) -> Iterable[Path]:
-        return root.rglob(f"*{yae_constants.PACKAGE_EXT}")
+        return sorted(root.rglob(f"*{yae_constants.PACKAGE_EXT}"))
 
     @classmethod
     def glob_in(cls, root: Path) -> Generator["Package", None, None]:
