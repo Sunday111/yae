@@ -67,7 +67,7 @@ def log_path(context: CommandContext, commands: list[Command]) -> Path | None:
     about to run asked for one."""
     if not any(command.wants_log for command in commands):
         return None
-    return context.project_dir() / "yae.log"
+    return context.build_root / "yae.log"
 
 
 def main() -> None:
@@ -84,12 +84,9 @@ def main() -> None:
     plan = execution_list(commands_by_name[args.command], commands_by_name)
     configure_logging(verbose=args.verbose)
     try:
-        all_members = args.command in ("build", "test") and args.workspace
-        contexts = context.members() if all_members else [context]
-        for member in contexts:
-            if path := log_path(member, plan):
-                configure_logging(verbose=args.verbose, log_path=path)
-            run_commands(plan, member, args)
+        if path := log_path(context, plan):
+            configure_logging(verbose=args.verbose, log_path=path)
+        run_commands(plan, context, args)
     except YaeError as error:
         # Expected failure: a single clean message, no traceback.
         logger.error("%s", error)

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
 import argparse
 import os
 
@@ -37,31 +36,36 @@ class RunCommand(Command):
         self._normalize_target_and_app_arguments(args)
         # Runs before the "build" dependency, which otherwise fails with a cryptic
         # ninja error when asked to build a nonexistent or non-executable target.
-        project_dir = context.project_dir()
-        run_target = self._resolve_run_target(project_dir, args)
-        module = context.resolve_project(project_dir).module_registry.find(run_target)
+        run_target = self._resolve_run_target(context, args)
+        if context.explicit_project or not args.run_target:
+            root = context.project_dir()
+            graph = context.resolve_project(root)
+        else:
+            root = context.build_root
+            graph = context.workspace_graph
+        module = graph.module_registry.find(run_target)
         if module is None or module.module_type != ModuleType.EXECUTABLE:
             raise ProjectError(
-                f"'{run_target}' is not an executable module in {project_dir}. "
+                f"'{run_target}' is not an executable module in {root}. "
                 f"Run 'yae list --executables' to see available run targets."
             )
         args.run_target = run_target
 
     def run(self, context: CommandContext, args: argparse.Namespace) -> None:
         self._normalize_target_and_app_arguments(args)
-        project_dir = context.project_dir()
-        run_target = self._resolve_run_target(project_dir, args)
+        run_target = self._resolve_run_target(context, args)
 
         app_args = args.app_args
-        build_dir = get_build_dir(project_dir, context.build_dir_override)
+        build_dir = get_build_dir(context.build_root, context.build_dir_override)
         app_path = build_dir / yae_constants.RUNTIME_OUTPUT_SUBDIR / run_target
         logger.info("Running %s", app_path)
         command, environment = command_with_discrete_gpu([app_path.as_posix(), *app_args])
         os.execvpe(command[0], command, environment)
 
-    def _resolve_run_target(self, project_dir: Path, args: argparse.Namespace) -> str:
-        default_configuration = get_default_configuration(project_dir)
-        run_target = args.run_target or default_configuration.get("run_target")
+    def _resolve_run_target(self, context: CommandContext, args: argparse.Namespace) -> str:
+        if args.run_target:
+            return args.run_target
+        run_target = get_default_configuration(context.project_dir()).get("run_target")
         if not run_target:
             raise ProjectError("No run target was provided and default_configuration.run_target is not set")
         return run_target

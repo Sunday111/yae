@@ -41,7 +41,7 @@ def _context_for(root: Path, monkeypatch) -> CommandContext:
     app = root / "app"
     app.mkdir(exist_ok=True)
     (app / "yae_project.json").write_text('{"name":"app"}')
-    workspace = {"version": 1, "projects": ["app"], "active_project": "app", "overrides": {}}
+    workspace = {"version": 1, "projects": ["app"], "overrides": {}}
     (root / "yae_workspace.json").write_text(json.dumps(workspace))
     return CommandContext.from_args(argparse.Namespace())
 

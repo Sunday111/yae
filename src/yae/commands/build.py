@@ -29,21 +29,16 @@ class BuildCommand(Command):
         parser.add_argument("targets", nargs="*", help="Targets to build instead of default build targets")
 
     def run(self, context: CommandContext, args: argparse.Namespace) -> None:
-        project_dir = context.project_dir()
-        build_dir = get_build_dir(project_dir, context.build_dir_override)
-        default_configuration = get_default_configuration(project_dir)
-
-        targets = self._get_targets(args, default_configuration)
+        build_dir = get_build_dir(context.build_root, context.build_dir_override)
+        targets = self._get_targets(args, context)
         if not targets:
             logger.info("Building default CMake target set")
             run_subprocess(["cmake", "--build", build_dir.as_posix(), "--parallel"])
             return
 
-        for target in targets:
-            logger.info("Building target %s", target)
-            run_subprocess(["cmake", "--build", build_dir.as_posix(), "--target", target, "--parallel"])
+        run_subprocess(["cmake", "--build", build_dir.as_posix(), "--target", *targets, "--parallel"])
 
-    def _get_targets(self, args: argparse.Namespace, default_configuration: dict) -> list[str]:
+    def _get_targets(self, args: argparse.Namespace, context: CommandContext) -> list[str]:
         targets = getattr(args, "targets", None)
         if targets:
             return targets
@@ -52,4 +47,6 @@ class BuildCommand(Command):
         if run_target:
             return [run_target]
 
-        return default_configuration.get("build_targets", [])
+        projects = [context.project_dir()] if context.explicit_project else context.workspace().projects
+        defaults = [get_default_configuration(p).get("build_targets", []) for p in projects]
+        return list(dict.fromkeys(target for group in defaults for target in group)) if all(defaults) else []

@@ -6,8 +6,8 @@ import os
 from yae.commands.base import Command
 from yae.commands.base import CommandContext
 from yae.commands.base import add_build_dir_argument
-from yae.commands.base import add_project_dir_argument
 from yae.commands.base import add_resolution_arguments
+from yae.commands.base import add_workspace_location
 from yae.commands.common import get_build_dir
 from yae.commands.common import run_subprocess
 from yae.yae_logging import get_logger
@@ -18,16 +18,14 @@ logger = get_logger(__name__)
 
 class TestCommand(Command):
     name = "test"
-    help = "Build the project and run its tests with ctest"
-    # Chains configure -> generate. `run()` then builds the WHOLE project before
-    # ctest (equivalent to `cmake --build <build> && ctest`); building every target
-    # rather than just the default set is what keeps ctest from reporting the
-    # registered-but-unbuilt sibling test modules as NOT_BUILT failures.
+    help = "Build the workspace and run its tests with CTest"
+    # Build the full default CMake target set so CTest can run every registered test.
     dependencies = ("configure",)
     wants_log = True
 
     def add_arguments(self, parser: argparse.ArgumentParser) -> None:
-        add_project_dir_argument(parser, workspace=True)
+        add_workspace_location(parser)
+        parser.add_argument("--workspace", action="store_true", help="Process every registered project")
         add_resolution_arguments(parser)
         add_build_dir_argument(parser)
         parser.add_argument(
@@ -46,10 +44,10 @@ class TestCommand(Command):
         )
 
     def run(self, context: CommandContext, args: argparse.Namespace) -> None:
-        project_dir = context.project_dir()
-        build_dir = get_build_dir(project_dir, context.build_dir_override)
+        root = context.build_root
+        build_dir = get_build_dir(root, context.build_dir_override)
 
-        logger.info("Building project in %s", build_dir)
+        logger.info("Building workspace in %s", build_dir)
         run_subprocess(["cmake", "--build", build_dir.as_posix(), "--parallel"])
 
         command = [

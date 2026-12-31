@@ -27,13 +27,13 @@ def test_execution_list_puts_dependencies_first() -> None:
 
 def test_command_that_does_work_is_logged(tmp_path: Path) -> None:
     (tmp_path / "yae_workspace.json").write_text(
-        '{"version":1,"projects":["app"],"active_project":"app","overrides":{}}'
+        '{"version":1,"projects":["app"],"overrides":{}}'
     )
     project = tmp_path / "app"
     project.mkdir()
     (project / "yae_project.json").write_text('{"name":"app"}')
     for name in ("build", "run", "test"):
-        assert log_path(_context(project), _plan(name)) == project / "yae.log"
+        assert log_path(_context(project), _plan(name)) == tmp_path / "yae.log"
 
 
 # A mistyped --repository_dir names a directory that is not there. Writing a log

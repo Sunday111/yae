@@ -6,10 +6,10 @@ from yae.cmake_project.paths import CMakePathResolver
 
 # CMake reads the materialized layout at configure time, even for a freshly
 # relocated workspace. Only enabled repositories reach the packaging manifest.
-_LOOKUP = r'''get_filename_component(YAE_WORKSPACE "${CMAKE_CURRENT_SOURCE_DIR}" DIRECTORY)
+_MEMBER_MAP = r'''get_filename_component(YAE_WORKSPACE "${CMAKE_CURRENT_SOURCE_DIR}" DIRECTORY)
 get_filename_component(YAE_PROJECT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
-set(YAE_MAP "${YAE_WORKSPACE}/.yae/${YAE_PROJECT_DIRECTORY}.json")
-if(NOT EXISTS "${YAE_MAP}")
+set(YAE_MAP "${YAE_WORKSPACE}/.yae/${YAE_PROJECT_DIRECTORY}.json")'''
+_LOOKUP = r'''if(NOT EXISTS "${YAE_MAP}")
     message(FATAL_ERROR "Missing ${YAE_MAP}. Run yae configure to resolve the workspace.")
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${YAE_MAP}")
@@ -35,7 +35,13 @@ endfunction()
 
 def emit_repositories(gen: CMakeGenerator, paths: CMakePathResolver) -> None:
     gen.line('set(YAE_REPOSITORIES "{}")')
+    if paths.members:
+        gen.line('get_filename_component(YAE_WORKSPACE "${CMAKE_CURRENT_SOURCE_DIR}" DIRECTORY)')
     if paths.required:
+        if paths.members:
+            gen.line('set(YAE_MAP "${CMAKE_CURRENT_SOURCE_DIR}/workspace-map")')
+        else:
+            gen.line(_MEMBER_MAP)
         gen.line(_LOOKUP)
     for key, gates in sorted(paths.required.items()):
         condition = None if None in gates else " OR ".join(sorted(gate for gate in gates if gate))

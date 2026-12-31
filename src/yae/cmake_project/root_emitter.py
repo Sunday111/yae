@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from io import StringIO
+from pathlib import Path
 
 from yae import yae_constants
 from yae.cmake_generator import CMakeGenerator
@@ -16,10 +17,12 @@ from yae.resolver import ResolvedProject
 from yae.system_triple import current_system_triple
 
 
-def emit_root_project(gen: CMakeGenerator, resolved_project: ResolvedProject) -> None:
+def emit_root_project(
+    gen: CMakeGenerator, resolved_project: ResolvedProject, *, members: list[Path] | None = None
+) -> None:
     ctx = resolved_project.context
     module_registry = resolved_project.module_registry
-    path_resolver = CMakePathResolver(ctx)
+    path_resolver = CMakePathResolver(ctx, members)
 
     gen.version_line(*yae_constants.CMAKE_MINIMUM_VERSION)
     gen.line()

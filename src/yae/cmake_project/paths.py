@@ -18,7 +18,9 @@ class ModuleSourcePath:
 class CMakePathResolver:
     """Express paths relative to the project or a logical checkout, never a machine's layout."""
 
-    def __init__(self, ctx: GlobalContext):
+    def __init__(self, ctx: GlobalContext, members: list[Path] | None = None):
+        self.members = members
+        self.workspace_checkouts = ctx.checkout_paths if members else {}
         self.project = ctx.root_dir.resolve()
         # Prefer the most specific checkout when resolving a package inside another tree.
         self.checkouts = sorted(
@@ -40,6 +42,10 @@ class CMakePathResolver:
 
     def _locate(self, path: Path, option: str | None, *, project_relative: bool = False) -> ModuleSourcePath:
         path = path.resolve()
+        for member in self.members or ():
+            if path.is_relative_to(member):
+                relative = path.relative_to(self.project.parent)
+                return ModuleSourcePath(relative, "${YAE_WORKSPACE}/" + relative.as_posix())
         if path.is_relative_to(self.project):
             relative = path.relative_to(self.project)
             if project_relative:
@@ -62,5 +68,10 @@ class CMakePathResolver:
         if module.module_type == ModuleType.GITCLONE:
             # An omitted GitClone may have no physical checkout at generation time.
             key = module.local_path
-            return ModuleSourcePath(key, self._repository(key, module.build_option))
+            source = self._repository(key, module.build_option)
+            # Different logical refs can resolve to the same locked worktree.
+            # Keep both keys in the package map but add the source only once.
+            if key in self.workspace_checkouts:
+                return self._locate(self.workspace_checkouts[key], module.build_option)
+            return ModuleSourcePath(key, source)
         return self._locate(module.root_dir, module.build_option, project_relative=True)

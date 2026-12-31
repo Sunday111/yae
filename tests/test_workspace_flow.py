@@ -152,7 +152,7 @@ def test_conflicting_members_require_explicit_override(tmp_path: Path, repo: Pat
         assert checkout.read_text() == expected
         assert (game.read_bytes(), editor.read_bytes()) == original
         yae(root, "build", "--frozen", error="overrides")
-        assert json.loads(yae(root, "metadata"))["overrides"] == config["overrides"]
+        assert json.loads(yae(root, "metadata", "-p", "game"))["overrides"] == config["overrides"]
 
 
 def test_frozen_build_never_fetches_a_missing_commit(tmp_path: Path, repo: Path) -> None:

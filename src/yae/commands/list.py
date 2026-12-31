@@ -39,8 +39,12 @@ class ListCommand(Command):
         parser.add_argument("--plain", action="store_true", help="Print machine-readable rows without table formatting")
 
     def run(self, context: CommandContext, args: argparse.Namespace) -> None:
-        project = context.project_dir()
-        resolved = context.resolve_project(project)
+        if context.explicit_project or len(context.workspace().projects) == 1:
+            project = context.project_dir()
+            resolved = context.resolve_project(project)
+        else:
+            resolved = context.workspace_graph
+            project = context.workspace().root
         modules = resolved.module_registry
         rows = []
         for name in modules.topological_sort():

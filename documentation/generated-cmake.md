@@ -4,6 +4,10 @@ YAE generates the project's root and module `CMakeLists.txt` files from its
 [manifests](project-model.md). Edit the manifests and run [`yae generate`](commands.md#yae-generate)
 to refresh the files. Commit the resulting CMake alongside the project lockfile.
 
+YAE also generates `.yae/CMakeLists.txt` and `.yae/workspace-map` locally. Together these
+describe all member targets and shared dependencies. YAE configures this root into `build/`.
+Keep the workspace files local. Each committed project root still describes its own graph.
+
 ## Building without YAE
 
 Start with a populated [workspace](repositories.md). The project source tree, generated CMake files,
@@ -11,11 +15,12 @@ support package, dependency checkouts and any required binary artifacts must all
 checkout of the project alone is insufficient. CMake uses the existing files on disk. It cannot
 resolve refs or check that the files match the lock.
 
-For a project named `demo`, run from the workspace root.
+From the workspace root, use the combined project, or select a single member with
+`-S demo -B build-demo` in a separate tree.
 
 ```bash
-cmake -S demo -B demo/build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-cmake --build demo/build --parallel
+cmake -S .yae -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build --parallel
 ```
 
 Supply any project-specific compiler settings, build configuration and environment to CMake.

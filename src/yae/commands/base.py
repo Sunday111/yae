@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import Sequence
 
@@ -17,7 +18,7 @@ def _resolved_path(value: str | Path | None) -> Path | None:
 
 @dataclass
 class CommandContext:
-    """One member and one resolution cache for a command and its dependencies."""
+    """Workspace selection and resolution cache for a command and its dependencies."""
 
     _project_dir_override: Path | None = None
     _project_name: str | None = None
@@ -48,13 +49,15 @@ class CommandContext:
             raise ProjectError(f"No YAE workspace found at or above {self.log_project_dir()}.")
         return self._workspace
 
-    def members(self) -> list[CommandContext]:
-        if self.build_dir_override is not None:
-            raise ProjectError("--workspace cannot share one --build_dir across projects.")
-        projects = self.workspace().projects
-        if not projects:
-            raise ProjectError("The workspace has no registered projects.")
-        return [replace(self, _project_dir_override=self._check_project(path)) for path in projects]
+    @property
+    def explicit_project(self) -> bool:
+        return self._project_dir_override is not None or self._project_name is not None
+
+    @cached_property
+    def workspace_graph(self) -> ResolvedProject:
+        from yae.workspace_build import combine
+
+        return combine([self.resolve_project(p) for p in self.build_projects])
 
     @staticmethod
     def _check_project(path: Path) -> Path:
@@ -74,7 +77,27 @@ class CommandContext:
                 if path.name == self._project_name:
                     return self._check_project(path)
             raise ProjectError(f"Unknown workspace project {self._project_name!r} in {workspace.root}.")
-        return self._check_project(workspace.active)
+        members = workspace.projects
+        if len(members) == 1:
+            return self._check_project(members[0])
+        cwd = Path.cwd().resolve()
+        for member in members:
+            if cwd.is_relative_to(member):
+                return self._check_project(member)
+        raise ProjectError("Select a workspace member with -p NAME or run from its directory.")
+
+    @cached_property
+    def build_projects(self) -> list[Path]:
+        if self.explicit_project:
+            self.project_dir()
+        projects = self.workspace().projects
+        if not projects:
+            raise ProjectError("The workspace has no registered projects.")
+        return [self._check_project(p) for p in projects]
+
+    @property
+    def build_root(self) -> Path:
+        return self.workspace().root
 
     def set_build_dir(self, build_dir: Path) -> None:
         self.build_dir_override = build_dir.resolve()
@@ -113,6 +136,15 @@ def add_project_dir_argument(parser: argparse.ArgumentParser, *, workspace: bool
     selection.add_argument("--project_dir", type=Path, help="Path to a registered workspace project")
     if workspace:
         selection.add_argument("--workspace", action="store_true", help="Process every registered project")
+
+
+def add_workspace_location(parser: argparse.ArgumentParser) -> None:
+    # Do not accept --project as an abbreviation for --project_dir.
+    parser.allow_abbrev = False
+    parser.add_argument(
+        "--project_dir", type=Path,
+        help="Locate the workspace from a registered member path. The command affects the entire workspace.",
+    )
 
 
 def add_build_dir_argument(parser: argparse.ArgumentParser) -> None:

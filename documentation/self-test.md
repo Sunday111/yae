@@ -11,6 +11,9 @@ It invokes the launcher and exercises generation, configuration and a real build
 stages library content beside the executable, so the [build requirements](getting-started.md#requirements)
 include Python 3.12 or newer on the build host.
 
+It also adds a second member, builds both defaults, runs targets across the workspace
+and checks that conflicting build types are rejected.
+
 Use `--yae-root PATH` to select a specific checkout containing the fixtures. See the
 [self-test implementation](../src/yae/tests/self_test.py) for the checks and
 [content staging](project-model.md#copying-directories-after-build) for the expected behaviour.

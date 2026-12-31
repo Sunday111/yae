@@ -16,12 +16,17 @@ def generate_project_files(
 ) -> None:
     if resolved_project is None:
         resolved_project = resolve_project(project_dir)
-    ctx = resolved_project.context
-    module_registry = resolved_project.module_registry
+    generate_project_root(resolved_project)
+    generate_module_files(resolved_project)
 
-    with CMakeGenerator.output(ctx.root_dir) as gen:
-        emit_root_project(gen, resolved_project)
 
+def generate_project_root(project: ResolvedProject) -> None:
+    with CMakeGenerator.output(project.context.root_dir) as gen:
+        emit_root_project(gen, project)
+
+
+def generate_module_files(project: ResolvedProject) -> None:
+    module_registry = project.module_registry
     for module in (module_registry.find(module_name) for module_name in module_registry.topological_sort()):
         if module is None:
             continue

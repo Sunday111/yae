@@ -10,8 +10,7 @@ Put `-v` or `--verbose` before the command for extra diagnostics.
 | `yae clone URL [ref] [--workspace_dir DIR]` | Clone a project into a workspace. The default destination is `$YAE_DATA_DIR/workspaces/<repository>`. |
 | `yae workspace create DIR --project_dir PATH` | Register an existing child or create a worktree in DIR from an external Git checkout. The source defaults to the current directory. |
 | `yae workspace add PATH` | Add another project to the current workspace. |
-| `yae workspace use NAME` | Change the active project and editor context. |
-| `yae workspace list` | List registered workspaces and their active projects. |
+| `yae workspace list` | List registered workspaces and their members. |
 | `yae workspace status` | Inspect the workspace and its checkouts. Use `--json` for scripts. |
 | `yae workspace sync` | Synchronise workspace dependencies. |
 | `yae workspace remove DIR` | Preview removal of a workspace’s managed worktrees. [Review the safeguards](repositories.md#removing-a-workspace) before using `--apply`. |
@@ -37,17 +36,20 @@ A refresh of a moving remote ref requires network access.
 
 ## Building and running
 
-YAE finds the workspace at or above the current directory. It defaults to the active member.
-Use `-p NAME` or `--project NAME` for a member by directory name, or `--project_dir PATH` for a
-registered project by path. From outside a workspace, supply the registered path.
-Use `yae build --workspace` or `yae test --workspace` to process every member. Each project uses
-its own build directory, so omit `--build_dir` with `--workspace`. For build commands, choose
-[`--locked`, `--offline` or `--frozen`](repositories.md#lock-and-update) to constrain
-dependency resolution. Pass YAE flags before targets and application arguments after `--`.
+YAE finds the workspace at or above the current directory. All members share one build directory
+at the workspace root. `yae list` shows modules across the workspace and `yae run TARGET` accepts
+any workspace executable. Use `-p NAME` to select one member for listing, run lookup or default
+build targets. From outside the workspace use `--project_dir PATH` with a registered member.
+`yae build --workspace` and `yae test --workspace` make the default workspace scope explicit.
+For `lock`, `update`, `metadata`, `tree` and a run without a target, YAE uses the enclosing
+member or the sole project of a single-member workspace. Elsewhere, specify `-p NAME`.
+To constrain dependency resolution, choose
+[`--locked`, `--offline` or `--frozen`](repositories.md#lock-and-update).
+Pass YAE flags before targets and application arguments after `--`.
 
 ### `yae generate`
 
-Generate [committed CMake files](generated-cmake.md) from the selected project's module graph.
+Generate each member’s [committed CMake files](generated-cmake.md) and the local workspace root.
 
 ### `yae configure`
 
@@ -60,8 +62,9 @@ yae configure --build_dir build-debug -- -DCMAKE_BUILD_TYPE=Debug
 
 ### `yae build [targets...]`
 
-Configure and build the named CMake targets. Without targets, use
-`default_configuration.build_targets` or CMake's default target set.
+Configure and build named targets. With no targets, build the union of the selected members’
+`default_configuration.build_targets`. If any member in that selection has no defaults, build
+CMake’s default target set.
 
 ```bash
 yae build -p demo --build_dir build-debug demo_app
@@ -69,7 +72,8 @@ yae build -p demo --build_dir build-debug demo_app
 
 ### `yae run [target] [-- args...]`
 
-Build and run the selected executable or `default_configuration.run_target`. The process inherits
+Build and run the selected executable. An omitted target uses `default_configuration.run_target`,
+which must name an executable in the selected member's graph. The process inherits
 the directory from which you invoked YAE. On systems with
 NVIDIA PRIME, YAE uses `prime-run` or the PRIME environment variables for discrete GPU offload.
 
@@ -79,8 +83,10 @@ yae run -p demo demo_app -- --help
 
 ### `yae test`
 
-Configure the project, build all default CMake targets and run CTest. Use `-j` or `--jobs` to
-set parallel test jobs and `-R` or `--tests-regex` to filter test names.
+Configure the workspace, build all default CMake targets and run CTest. Use `-j` or `--jobs` to
+set parallel test jobs and `-R` or `--tests-regex` to filter test names. Both `test` and `cleanup`
+operate on the entire workspace. They reject `-p`. Use `--project_dir` to locate the workspace
+from outside it.
 
 ### `yae profile --output DIR [target] [-- args...]`
 
@@ -116,16 +122,16 @@ formatted independently of a project.
 ### `yae tidy [-- args...]`
 
 Run `clang-tidy` on changed translation units. Use `--all` for all translation units and
-`--tool PATH` for a specific executable. In a workspace, YAE uses the active [compilation database](repositories.md#editor-setup)
+`--tool PATH` for a specific executable. In a workspace, YAE uses the workspace [compilation database](repositories.md#editor-setup)
 by default. Select the consumer's build directory when checking an independent package.
 
 ```bash
-yae tidy --repository_dir deps/math --build_dir demo/build
+yae tidy --repository_dir deps/math --build_dir build
 ```
 
 ### `yae cleanup`
 
-Run the CMake `clean` target in the selected project’s build directory. Use `--build_dir DIR`
+Run the CMake `clean` target in the workspace build directory. Use `--build_dir DIR`
 to select a different build. YAE checks the source and build paths recorded in `CMakeCache.txt`
 before cleaning. Other ignored files and Git submodules are left alone.
 

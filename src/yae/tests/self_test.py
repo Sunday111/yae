@@ -69,7 +69,7 @@ def run_self_test(yae_root: Path) -> None:
         yae("list", "--plain", error="No YAE workspace")
         yae("workspace", "create", str(workspace), "--project_dir", str(project), cwd=root)
         config = json.loads((workspace / MARKER).read_text())
-        if config["version"] != 1 or config["projects"] != ["project"] or config["active_project"] != "project":
+        if config["version"] != 1 or config["projects"] != ["project"] or "active_project" in config:
             raise RuntimeError(f"Unexpected workspace configuration: {config}")
 
         yae("build", "--locked", error="Run yae lock")
@@ -80,11 +80,11 @@ def run_self_test(yae_root: Path) -> None:
             raise RuntimeError(f"Unexpected default list output:\n{output}")
 
         yae("configure", "--locked")
-        database = project / "build/compile_commands.json"
+        database = workspace / "build/compile_commands.json"
         if not database.is_file() or not (workspace / database.name).samefile(database):
             raise RuntimeError(f"Expected the workspace compilation database to point to {database}")
         yae("build", "--locked", cwd=workspace)
-        content_file = project / "build/bin/content/self_test.txt"
+        content_file = workspace / "build/bin/content/self_test.txt"
         if content_file.read_text().strip() != "content copied":
             raise RuntimeError(f"Expected copied content at {content_file}")
 
@@ -93,6 +93,36 @@ def run_self_test(yae_root: Path) -> None:
         yae("run", "--locked", "self_test_lib", error="is not an executable module")
         if (project / LOCK).read_bytes() != lock:
             raise RuntimeError("A locked command changed the lockfile")
+
+        # A second independent project shares support and the same build tree.
+        second = workspace / "second"
+        source = second / "src/second_app/code/private"
+        source.mkdir(parents=True)
+        other = json.loads((project / "yae_project.json").read_text())
+        other["name"] = "Second"
+        other["default_configuration"].update(build_targets=["second_app"], run_target="second_app")
+        (second / "yae_project.json").write_text(json.dumps(other))
+        (second / "second.package.json").write_text('{"modules_dir":"src"}')
+        (second / "src/second_app/second_app.module.json").write_text('{"ModuleType":"Executable"}')
+        (source / "main.cpp").write_text("int main() { return 0; }\n")
+        yae("workspace", "add", str(second))
+        yae("lock", "-p", "second")
+        yae("build", "--frozen")
+        for name in ("second_app", "self_test_app"):
+            if not (workspace / "build/bin" / name).is_file():
+                raise RuntimeError(f"Missing shared executable {name}")
+        if (second / "build").exists() or (project / "build").exists():
+            raise RuntimeError("A member has a private build directory")
+        yae("run", "--frozen", "second_app")
+        yae("run", "--frozen", cwd=second)
+        yae("run", "--frozen", cwd=workspace, error="Select a workspace member")
+        yae("run", "--frozen", "self_test_app")
+        if not (workspace / database.name).samefile(database):
+            raise RuntimeError("Running another member lost the workspace database")
+        (second / "local-config.json").write_text('{"run_target":"self_test_app"}')
+        yae("run", "--frozen", cwd=second, error="is not an executable module")
+        (second / "local-config.json").write_text('{"cmake_definitions":{"CMAKE_BUILD_TYPE":"Debug"}}')
+        yae("configure", "--frozen", error="Incompatible cmake_definitions.CMAKE_BUILD_TYPE")
 
 
 def run_content_staging_tests(rebuild: Callable[[], str], project_dir: Path, content_file: Path) -> None:
