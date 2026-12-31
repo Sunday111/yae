@@ -49,9 +49,7 @@ def emit_copy_target(gen: CMakeGenerator, module: Module) -> None:
 
 
 def emit_module_cmake_file(module: Module, module_registry: ModuleRegistry) -> None:
-    cmake_file_path = CMakeGenerator.make_file_path(module.root_dir)
-    with open(cmake_file_path, mode="w", encoding="utf-8") as file:
-        gen = CMakeGenerator(file)
+    with CMakeGenerator.output(module.root_dir) as gen:
         gen.version_line(*yae_constants.CMAKE_MINIMUM_VERSION)
 
         rel_sources = sorted(path.relative_to(module.root_dir) for path in module.source_files)

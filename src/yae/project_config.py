@@ -9,16 +9,14 @@ from yae.errors import ModuleGraphError
 from yae.github_link import GitHubLink
 from yae.module import build_option_name
 from yae.package import Package
-from yae.settings import ResolvedSettings
 
 
 DEFAULT_YAE_SUPPORT_LINK = "https://github.com/Sunday111/yae-support main"
 
 
 class ProjectConfig:
-    def __init__(self, root_dir: Path, settings: ResolvedSettings):
+    def __init__(self, root_dir: Path):
         self.root_dir = root_dir
-        self.settings = settings
         self.config_file_path = root_dir / yae_constants.PROJECT_CONFIG_FILE_NAME
         json = json_utils.read_json_file(self.config_file_path)
         self.name = json["name"]
@@ -38,27 +36,7 @@ class ProjectConfig:
         return GitHubLink.parse(yae_support.get("link", DEFAULT_YAE_SUPPORT_LINK))
 
     def __glob_local_packages(self) -> Generator[Package, None, None]:
-        for path in Package.glob_files_in(self.root_dir):
-            if (
-                self.cloned_repositories_dir.is_relative_to(self.root_dir)
-                and path.is_relative_to(self.cloned_repositories_dir)
-            ):
-                continue
-            if path.is_relative_to(self.default_cloned_repositories_dir):
-                continue
-            yield Package(path)
-
-    @property
-    def default_cloned_repositories_dir(self) -> Path:
-        return self.settings.default_cloned_repositories_dir
-
-    @property
-    def cloned_repositories_dir(self) -> Path:
-        return self.settings.cloned_repositories_dir
-
-    @property
-    def cloned_repositories_registry_file(self) -> Path:
-        return self.settings.registry_file
+        yield from Package.glob_in(self.root_dir)
 
     @property
     def packages(self) -> Generator[Package, None, None]:

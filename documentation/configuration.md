@@ -11,8 +11,8 @@ Committed project defaults, read by `configure`, `build`, `run`, and `profile`:
 {
     "default_configuration": {
         "build_dir": "build",
-        "build_targets": ["verlet_cuda"],
-        "run_target": "verlet_cuda",
+        "build_targets": ["demo_app"],
+        "run_target": "demo_app",
         "yae-toolchain": {
             "compiler": "clang",
             "linker": "mold",
@@ -70,7 +70,7 @@ The selection applies to both C++ and Clang CUDA compilation. Static standard-li
 NVIDIA's x86 CUDA headers do not support libc++. Projects compiling CUDA for x86 hosts therefore use `gcc-static`
 rather than `llvm-static` when selecting a static C++ standard library.
 
-YAE stores generated toolchain files under `<cloned_repositories_dir>/.yae/toolchains` and passes the selected file to
+YAE stores generated toolchain files under `$YAE_DATA_DIR/.yae/toolchains` and passes the selected file to
 CMake. Toolchain settings therefore do not affect committed generated `CMakeLists.txt` files. Adding, removing, or
 changing `yae-toolchain` requires a fresh build directory because CMake fixes its toolchain while initializing a build
 tree. An explicit `CMAKE_TOOLCHAIN_FILE` bypasses the shipped default and cannot be combined with `yae-toolchain`.
@@ -88,9 +88,15 @@ git-ignored). Its contents are merged into `default_configuration`, so you can o
 }
 ```
 
-You may nest the overrides under a `default_configuration` key or place them at the top level — both are merged. The
-cloned-repositories directory can also be set here (`cloned_repositories_dir`); see
-[Repositories](repositories.md#resolving-the-cloned-repositories-directory).
+You may nest the overrides under a `default_configuration` key or place them at the top level.
+
+## Workspace storage
+
+`YAE_DATA_DIR` defaults to `~/yae_data`. It holds shared Git object storage under `repositories/`,
+verified binary archives under `artifacts/`, workspace registrations and generated toolchains
+under `.yae/`, and the default `workspaces/` directory.
+The [workspace](repositories.md) itself contains project directories and editable dependency worktrees
+under `deps/`. Keep the object store in place while using those worktrees.
 
 ## Pinning the support package
 

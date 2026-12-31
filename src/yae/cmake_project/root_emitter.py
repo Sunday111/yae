@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+from io import StringIO
+
 from yae import yae_constants
 from yae.cmake_generator import CMakeGenerator
 from yae.cmake_project.paths import CMakePathResolver
+from yae.cmake_project.repositories import emit_repositories
 from yae.cmake_project.staging import copy_directories_by_destination
 from yae.cmake_project.staging import staging_manifest_relative_path
 from yae.module import CUDA_SUFFIXES
 from yae.module import Module
 from yae.module import ModuleType
 from yae.module_registry import ModuleRegistry
-from yae.resolver import ModuleOrigin
 from yae.resolver import ResolvedProject
 from yae.system_triple import current_system_triple
 
@@ -34,33 +36,34 @@ def emit_root_project(gen: CMakeGenerator, resolved_project: ResolvedProject) ->
     _emit_output_directories(gen)
 
     gen.line()
-    gen.line("# Set path to cloned repositories sources")
-    gen.line(
-        f'set({path_resolver.cloned_repositories_var_name} "{path_resolver.emit_default_cloned_repositories_dir()}" '
-        'CACHE PATH "Path to YAE cloned repository checkouts")'
-    )
+    for name, enabled in sorted(ctx.project_config.build_options.items()):
+        gen.line(f"set({name} {'ON' if enabled else 'OFF'})")
+    for name in sorted(module_registry.build_options):
+        gen.option(name, True)
 
-    gen.line()
-    gen.line(
-        f'set({path_resolver.support_root_var_name} "{path_resolver.source_path(resolved_project.support_package.root_dir)}")'
-    )
-    gen.line(f'set({path_resolver.project_root_var_name} "${{CMAKE_CURRENT_SOURCE_DIR}}")')
-    gen.line(
-        f'set(CMAKE_MODULE_PATH "${{CMAKE_MODULE_PATH}};${{{path_resolver.support_root_var_name}}}/cmake")'
-    )
-    gen.line()
+    # Collect path uses, including conditional ones, before emitting any lookups.
+    body = StringIO()
+    _emit_contents(CMakeGenerator(body), resolved_project, path_resolver)
+    emit_repositories(gen, path_resolver)
+    gen.line(body.getvalue().rstrip("\n"))
+
+
+def _emit_contents(
+    gen: CMakeGenerator, resolved_project: ResolvedProject, path_resolver: CMakePathResolver
+) -> None:
+    ctx = resolved_project.context
+    module_registry = resolved_project.module_registry
+    support = path_resolver.source_path(resolved_project.support_package.root_dir)
+    gen.line(f'set(YAE_SUPPORT_ROOT "{support}")')
+    gen.line('set(YAE_PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")')
+    gen.line('set(CMAKE_MODULE_PATH "${CMAKE_MODULE_PATH};${YAE_SUPPORT_ROOT}/cmake")')
     gen.line()
 
     if ctx.project_config.enable_lto_globally is not None:
         gen.include("yae_lto")
         gen.line("enable_lto_globally()" if ctx.project_config.enable_lto_globally else "disable_lto_globally()")
 
-    for name, enabled in sorted(ctx.project_config.build_options.items()):
-        gen.line(f"set({name} {'ON' if enabled else 'OFF'})")
-    for name in sorted(module_registry.build_options):
-        gen.option(name, True)
-
-    _emit_staging_reconciliation(gen, resolved_project)
+    _emit_staging_reconciliation(gen, resolved_project, path_resolver)
 
     gen.line()
     gen.line()
@@ -72,7 +75,7 @@ def emit_root_project(gen: CMakeGenerator, resolved_project: ResolvedProject) ->
             continue
 
         with gen.if_enabled(module.build_option) as block:
-            _emit_module(block, module, resolved_project, path_resolver, added_subdirs)
+            _emit_module(block, module, path_resolver, added_subdirs)
         if module.build_option:
             gen.line()
 
@@ -85,7 +88,6 @@ def emit_root_project(gen: CMakeGenerator, resolved_project: ResolvedProject) ->
 def _emit_module(
     gen: CMakeGenerator,
     module: Module,
-    resolved_project: ResolvedProject,
     path_resolver: CMakePathResolver,
     added_subdirs: set[str],
 ) -> None:
@@ -97,8 +99,7 @@ def _emit_module(
         _emit_binary_dependency(gen, module, path_resolver)
         return
 
-    prefer_project_root = resolved_project.module_origins[module.name] == ModuleOrigin.PROJECT
-    module_source_path = path_resolver.module_source_path(module, prefer_project_root=prefer_project_root)
+    module_source_path = path_resolver.module_source_path(module)
     if module_source_path.cmake_path in added_subdirs:
         return
 
@@ -127,18 +128,17 @@ def _emit_module(
         or not module.should_add_subdirectory
     ):
         for extra_cmake in module.extra_cmake_files:
-            module_root = path_resolver.source_path(module.root_dir, prefer_project_root=prefer_project_root)
+            module_root = path_resolver.source_path(module.root_dir, module.build_option)
             gen.include(f"{module_root}/{extra_cmake}.cmake")
 
 
 def _emit_binary_dependency(gen: CMakeGenerator, module: Module, path_resolver: CMakePathResolver) -> None:
     triple = current_system_triple()
     extract_dir = module.binary_extract_dir(triple)
-    cmake_path = path_resolver.source_path(extract_dir)
+    cmake_path = path_resolver.source_path(extract_dir, module.build_option)
     gen.line(f"# binary dependency {module.name} ({triple})")
-    # NO_DEFAULT_PATH pins resolution to the unpacked SDK - never a same-named
-    # package elsewhere on the system - and REQUIRED fails loudly if the fetch
-    # step did not produce it.
+    # NO_DEFAULT_PATH alone still accepts a cached package from a previous checkout.
+    gen.line(f"unset({module.find_package_name}_DIR CACHE)")
     gen.line(
         f"find_package({module.find_package_name} CONFIG REQUIRED "
         f"PATHS {cmake_path} NO_DEFAULT_PATH)"
@@ -154,9 +154,10 @@ def _project_has_cuda(module_registry: ModuleRegistry) -> bool:
     )
 
 
-def _emit_staging_reconciliation(gen: CMakeGenerator, resolved_project: ResolvedProject) -> None:
+def _emit_staging_reconciliation(
+    gen: CMakeGenerator, resolved_project: ResolvedProject, path_resolver: CMakePathResolver
+) -> None:
     module_registry = resolved_project.module_registry
-    path_resolver = CMakePathResolver(resolved_project.context)
     active_owners: list[tuple[str, list[str], str | None]] = []
     for module_name in module_registry.topological_sort():
         module = module_registry.find(module_name)
@@ -164,10 +165,7 @@ def _emit_staging_reconciliation(gen: CMakeGenerator, resolved_project: Resolved
             continue
         if not module.generate_cmake_file:
             continue
-        prefer_project_root = resolved_project.module_origins[module.name] == ModuleOrigin.PROJECT
-        module_source_path = path_resolver.source_path(
-            module.root_dir, prefer_project_root=prefer_project_root
-        )
+        module_source_path = path_resolver.source_path(module.root_dir, module.build_option)
         for destination, copy_dirs in copy_directories_by_destination(module).items():
             sources = [
                 f"{module_source_path}/{copy_dir.relative_to(module.root_dir).as_posix()}"

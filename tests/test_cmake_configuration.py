@@ -10,7 +10,7 @@ from yae.cmake_generator import CMakeGenerator
 from yae.cmake_project.root_emitter import emit_root_project
 from yae.cmake_project.paths import CMakePathResolver
 from yae.commands import common
-from yae.errors import ProjectError
+from yae.errors import ModuleGraphError, ProjectError
 from yae.global_context import GlobalContext
 from yae.module import Module
 from yae.module_registry import ModuleRegistry
@@ -49,29 +49,26 @@ def capture_configure_command(
     monkeypatch.setattr(common, "run_subprocess", capture)
     common.run_cmake_configure(
         project_dir=project_dir,
-        cloned_repositories_dir=project_dir.parent / "shared-repositories",
         build_dir_override=None,
         extra_cmake_args=extra_cmake_args or [],
     )
     return captured["command"]
 
 
-def test_generated_cmake_cloned_repositories_dir_default_is_project_local(tmp_path: Path) -> None:
+def test_unmapped_sources_cannot_leak_absolute_paths(tmp_path: Path) -> None:
     project_dir = tmp_path / "project"
     write_project(project_dir)
-    context = GlobalContext(project_root=project_dir, cloned_repositories_dir=tmp_path / "shared")
-
-    assert (
-        CMakePathResolver(context).emit_default_cloned_repositories_dir()
-        == "${CMAKE_CURRENT_SOURCE_DIR}/cloned_repositories"
-    )
+    context = GlobalContext(project_root=project_dir)
+    with pytest.raises(ModuleGraphError, match="workspace"):
+        CMakePathResolver(context).source_path(tmp_path / "some-checkout")
 
 
 def test_generated_root_cmake_requires_supported_cmake_version(tmp_path: Path) -> None:
     project_dir = tmp_path / "project"
     write_project(project_dir)
-    context = GlobalContext(project_root=project_dir, cloned_repositories_dir=tmp_path / "shared")
+    context = GlobalContext(project_root=project_dir)
     support_file = tmp_path / "yae-support" / "yae-support.package.json"
+    context.checkout_paths[Path("example/support/main")] = support_file.parent
     support_file.parent.mkdir()
     support_file.write_text("{}", encoding="utf-8")
     resolved = ResolvedProject(
@@ -100,8 +97,9 @@ def test_generated_root_reconciles_shared_staging_ownership(tmp_path: Path) -> N
     registry = ModuleRegistry()
     module = Module(module_file)
     registry.add_one(module)
-    context = GlobalContext(project_root=project_dir, cloned_repositories_dir=tmp_path / "shared")
+    context = GlobalContext(project_root=project_dir)
     support_file = tmp_path / "yae-support" / "yae-support.package.json"
+    context.checkout_paths[Path("example/support/main")] = support_file.parent
     support_file.parent.mkdir()
     support_file.write_text("{}", encoding="utf-8")
     resolved = ResolvedProject(
@@ -132,8 +130,9 @@ def test_generated_root_reconciles_shared_staging_ownership(tmp_path: Path) -> N
 def test_generated_root_conditionally_cleans_removed_last_staging_module(tmp_path: Path) -> None:
     project_dir = tmp_path / "project"
     write_project(project_dir)
-    context = GlobalContext(project_root=project_dir, cloned_repositories_dir=tmp_path / "shared")
+    context = GlobalContext(project_root=project_dir)
     support_file = tmp_path / "yae-support" / "yae-support.package.json"
+    context.checkout_paths[Path("example/support/main")] = support_file.parent
     support_file.parent.mkdir()
     support_file.write_text("{}", encoding="utf-8")
     resolved = ResolvedProject(
@@ -166,8 +165,9 @@ def test_generated_root_orders_custom_module_targets_after_reconciliation(tmp_pa
     registry = ModuleRegistry()
     module = Module(module_file)
     registry.add_one(module)
-    context = GlobalContext(project_root=project_dir, cloned_repositories_dir=tmp_path / "shared")
+    context = GlobalContext(project_root=project_dir)
     support_file = tmp_path / "yae-support/yae-support.package.json"
+    context.checkout_paths[Path("example/support/main")] = support_file.parent
     support_file.parent.mkdir()
     support_file.write_text("{}", encoding="utf-8")
     resolved = ResolvedProject(
@@ -183,37 +183,19 @@ def test_generated_root_orders_custom_module_targets_after_reconciliation(tmp_pa
     assert "add_dependencies(custom yae_reconcile_staging)" in output.getvalue()
 
 
-def test_project_local_cloned_repositories_override_uses_cmake_variable(tmp_path: Path) -> None:
+@pytest.mark.parametrize("location", ["deps/lib", "other-member"])
+def test_source_paths_use_logical_checkout_keys(tmp_path: Path, location: str) -> None:
     project_dir = tmp_path / "project"
-    cloned_repositories_dir = project_dir / "shared"
-    dependency_dir = cloned_repositories_dir / "Sunday111" / "dependency"
     write_project(project_dir)
-    dependency_dir.mkdir(parents=True)
-    context = GlobalContext(project_root=project_dir, cloned_repositories_dir=cloned_repositories_dir)
-
-    assert (
-        CMakePathResolver(context).source_path(dependency_dir)
-        == "${YAE_CLONED_REPOSITORIES_DIR}/Sunday111/dependency"
-    )
+    context = GlobalContext(project_root=project_dir)
+    context.checkout_paths[Path("example/library/main")] = tmp_path / location
+    paths = CMakePathResolver(context)
+    assert paths.source_path(tmp_path / location / "src") == "${YAE_REPO_example/library/main}/src"
+    assert paths.source_path(project_dir / "src") == "${CMAKE_CURRENT_SOURCE_DIR}/src"
 
 
-def test_project_sources_under_shared_parent_can_remain_project_relative(tmp_path: Path) -> None:
-    shared_root = tmp_path / "github"
-    project_dir = shared_root / "Sunday111" / "project"
-    source_dir = project_dir / "src" / "library"
-    write_project(project_dir)
-    source_dir.mkdir(parents=True)
-    context = GlobalContext(project_root=project_dir, cloned_repositories_dir=shared_root)
-
-    assert (
-        CMakePathResolver(context).source_path(source_dir, prefer_project_root=True)
-        == "${CMAKE_CURRENT_SOURCE_DIR}/src/library"
-    )
-
-
-def test_configure_passes_resolved_cloned_repositories_dir(tmp_path: Path, monkeypatch) -> None:
+def test_configure_does_not_override_the_workspace_map(tmp_path: Path, monkeypatch) -> None:
     project_dir = tmp_path / "project"
-    shared_repos = tmp_path / "shared-repositories"
     write_project(project_dir)
     captured: dict[str, list[str]] = {}
 
@@ -224,12 +206,11 @@ def test_configure_passes_resolved_cloned_repositories_dir(tmp_path: Path, monke
 
     common.run_cmake_configure(
         project_dir=project_dir,
-        cloned_repositories_dir=shared_repos,
         build_dir_override=None,
         extra_cmake_args=[],
     )
 
-    assert f"-DYAE_CLONED_REPOSITORIES_DIR={shared_repos.as_posix()}" in captured["command"]
+    assert not any("YAE_CLONED_REPOSITORIES_DIR" in arg for arg in captured["command"])
     assert "-G" in captured["command"]
     assert captured["command"][captured["command"].index("-G") + 1] == "Ninja"
     assert "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON" in captured["command"]
@@ -252,7 +233,6 @@ def test_configure_honors_generator_and_compile_commands_overrides(tmp_path: Pat
 
     common.run_cmake_configure(
         project_dir=project_dir,
-        cloned_repositories_dir=tmp_path / "shared-repositories",
         build_dir_override=None,
         extra_cmake_args=[],
     )
@@ -264,9 +244,10 @@ def test_configure_honors_generator_and_compile_commands_overrides(tmp_path: Pat
 
 def test_configure_uses_default_toolchain_when_none_is_configured(tmp_path: Path, monkeypatch) -> None:
     project_dir = tmp_path / "project"
-    shared_repositories = tmp_path / "shared-repositories"
+    storage = tmp_path / "data"
+    monkeypatch.setenv("YAE_DATA_DIR", str(storage))
     write_project(project_dir)
-    generated_toolchain = shared_repositories / ".yae" / "toolchains" / "default.cmake"
+    generated_toolchain = storage / ".yae" / "toolchains" / "default.cmake"
     captured: dict[str, object] = {}
 
     def generate(configuration: object, storage_dir: Path) -> Path:
@@ -282,7 +263,8 @@ def test_configure_uses_default_toolchain_when_none_is_configured(tmp_path: Path
 
 def test_configure_generates_toolchain_from_merged_local_configuration(tmp_path: Path, monkeypatch) -> None:
     project_dir = tmp_path / "project"
-    shared_repositories = tmp_path / "shared-repositories"
+    storage = tmp_path / "data"
+    monkeypatch.setenv("YAE_DATA_DIR", str(storage))
     write_project(project_dir)
     project_file = project_dir / "yae_project.json"
     project = json.loads(project_file.read_text(encoding="utf-8"))
@@ -296,7 +278,7 @@ def test_configure_generates_toolchain_from_merged_local_configuration(tmp_path:
         json.dumps({"yae-toolchain": {"cpplib": "llvm-static"}}),
         encoding="utf-8",
     )
-    generated_toolchain = shared_repositories / ".yae" / "toolchains" / "toolchain.cmake"
+    generated_toolchain = storage / ".yae" / "toolchains" / "toolchain.cmake"
     captured: dict[str, object] = {}
 
     def generate(configuration: object, storage_dir: Path) -> Path:
@@ -308,7 +290,7 @@ def test_configure_generates_toolchain_from_merged_local_configuration(tmp_path:
     command = capture_configure_command(project_dir, monkeypatch)
 
     assert captured["configuration"] == {"compiler": "clang", "linker": "mold", "cpplib": "llvm-static"}
-    assert captured["storage_dir"] == shared_repositories
+    assert captured["storage_dir"] == storage
     assert f"-DCMAKE_TOOLCHAIN_FILE={generated_toolchain.as_posix()}" in command
 
 
@@ -386,7 +368,6 @@ def test_configure_honors_cli_generator_override(tmp_path: Path, monkeypatch) ->
 
     common.run_cmake_configure(
         project_dir=project_dir,
-        cloned_repositories_dir=tmp_path / "shared-repositories",
         build_dir_override=None,
         extra_cmake_args=["-G", "Unix Makefiles"],
     )
@@ -411,7 +392,6 @@ def test_configure_does_not_resolve_or_create_environment_directories(tmp_path: 
 
     common.run_cmake_configure(
         project_dir=project_dir,
-        cloned_repositories_dir=tmp_path / "shared-repositories",
         build_dir_override=None,
         extra_cmake_args=[],
     )

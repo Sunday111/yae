@@ -1,145 +1,135 @@
 # Commands
 
-Run `yae <command> --help` for the exact flags of any command. All commands accept the global flags below.
+Use `yae --help` to list commands and `yae <command> --help` for the accepted flags.
+Put `-v` or `--verbose` before the command for extra diagnostics.
 
-## Global flags
+## Workspaces
 
-| Flag | Meaning |
+| Command | Purpose |
 | --- | --- |
-| `-v`, `--verbose` | Show verbose diagnostics (and richer log output). |
-| `--clone-progress` | Pass `--progress` to `git clone` and stream progress. Useful on slow or unreliable networks. By default clone output is quiet. |
+| `yae clone URL [ref] [--workspace_dir DIR]` | Clone a project into a workspace. The default destination is `$YAE_DATA_DIR/workspaces/<repository>`. |
+| `yae workspace create DIR --project_dir PATH` | Register an existing child or create a worktree in DIR from an external Git checkout. The source defaults to the current directory. |
+| `yae workspace add PATH` | Add another project to the current workspace. |
+| `yae workspace use NAME` | Change the active project and editor context. |
+| `yae workspace list` | List registered workspaces and their active projects. |
+| `yae workspace status` | Inspect the workspace and its checkouts. Use `--json` for scripts. |
+| `yae workspace sync` | Synchronise workspace dependencies. |
+| `yae workspace remove DIR` | Preview removal of a workspace’s managed worktrees. [Review the safeguards](repositories.md#removing-a-workspace) before using `--apply`. |
 
-## Where commands look for the project
+`clone` and `workspace create`, `add` and `sync` accept `--locked`, `--offline` or `--frozen`.
+See [workspaces and locks](repositories.md) for directory layout, shared dependencies and
+editor setup. Set `YAE_DATA_DIR` to change the default data directory from `~/yae_data`.
 
-Every command that operates on a project resolves the project directory in this order:
+## Dependency management
 
-1. `--project_dir=<path>`
-2. `YAE_PROJECT_DIR` environment variable
-3. the current working directory
+| Command | Purpose |
+| --- | --- |
+| `yae lock` | Create a lockfile or reconcile changed declarations. |
+| `yae update REPO` | Refresh a repository's locked revision. |
+| `yae update REPO --precise REF` | Select a specific revision for one repository. |
+| `yae update --all` | Refresh the full dependency set. |
+| `yae update --all --dry-run` | Preview changes without writing the lock. |
+| `yae metadata --format-version 1` | Emit JSON for scripts and editor integrations. |
+| `yae tree` | Inspect module dependencies. Use `--invert MODULE` to find its consumers. |
 
-The resolved directory must contain `yae_project.json`. `yae run <target>` and `yae profile <target>` can additionally
-*discover* a project by target name — see [Repositories & running from anywhere](repositories.md). `yae format` is the
-exception: it accepts any directory inside a Git work tree and does not require a YAE project.
+`lock` and `update` accept `--dry-run` and `--offline`. After changing pins, run `yae workspace sync`.
+A refresh of a moving remote ref requires network access.
 
-The cloned-repositories directory is resolved separately; see
-[Repositories](repositories.md#resolving-the-cloned-repositories-directory).
+## Building and running
 
-## Command dependencies
-
-Some commands run others first:
-
-```
-generate  →  configure  →  build  →  run
-                                  ↘ profile
-```
-
-`configure` runs `generate`, while `build` runs `configure`. Both `run` and `profile` run `build` first. So `yae run`
-from a clean checkout will fetch dependencies, generate CMake, configure, build, and launch — in one command.
-
-## Reference
-
-### `yae clone <url> [ref]`
-Clone a GitHub project checkout into the configured cloned-repositories directory at `{owner/repo}/{ref}` — the same
-layout dependency resolution uses, so a direct clone and a dependency checkout of the same ref share one directory.
-`ref` defaults to `main`. Flags: `--cloned_repositories_dir`.
+YAE finds the workspace at or above the current directory. It defaults to the active member.
+Use `-p NAME` or `--project NAME` for a member by directory name, or `--project_dir PATH` for a
+registered project by path. From outside a workspace, supply the registered path.
+Use `yae build --workspace` or `yae test --workspace` to process every member. Each project uses
+its own build directory, so omit `--build_dir` with `--workspace`. For build commands, choose
+[`--locked`, `--offline` or `--frozen`](repositories.md#lock-and-update) to constrain
+dependency resolution. Pass YAE flags before targets and application arguments after `--`.
 
 ### `yae generate`
-Generate the committed `CMakeLists.txt` files. Fetches any missing dependencies first. Flags: `--project_dir`,
-`--cloned_repositories_dir`.
 
-### `yae configure` (→ generate)
-Run CMake configure into the build directory, passing the project's `default_configuration` (generator, cache
-definitions, environment) and the resolved `YAE_CLONED_REPOSITORIES_DIR`. Flags: `--project_dir`,
-`--cloned_repositories_dir`, `--build_dir`. Extra CMake arguments can be passed after `--`:
+Generate [committed CMake files](generated-cmake.md) from the selected project's module graph.
 
-```bash
-yae configure -- -DCMAKE_BUILD_TYPE=Debug
-```
+### `yae configure`
 
-### `yae build [targets...]` (→ configure)
-Build CMake targets. With no targets, builds `default_configuration.build_targets` (or the default target set). Flags:
-`--project_dir`, `--cloned_repositories_dir`, `--build_dir`.
-
-### `yae run [target] [-- app args...]` (→ build)
-Build, then run an executable. Uses `default_configuration.run_target` by default; pass a target name to override.
-Arguments after `--` are forwarded to the executable. On systems with NVIDIA PRIME, `run` uses `prime-run` (or the
-PRIME environment variables) for discrete-GPU offload. Flags: `--project_dir`, `--cloned_repositories_dir`,
-`--build_dir`.
-
-`run` validates the target before building, so an unknown or non-executable target fails with a clear message instead
-of a cryptic build error.
-
-### `yae profile --output <directory> [target] [-- app args...]` (→ build)
-Build an executable using the project's configured CMake definitions, record it with Linux `perf`, and export the
-samples in the text format accepted by [Speedscope](https://www.speedscope.app). This includes overrides from
-`local-config.json`. Uses `default_configuration.run_target` when no target is provided. Arguments after `--` are
-forwarded to the executable.
-
-The output directory contains a dedicated build by default, `perf.data`, and `profile.linux-perf.txt`. Pass
-`--build_dir` to reuse another build directory. Existing profile files are preserved unless `--overwrite` is passed.
-Flags: `--project_dir`, `--cloned_repositories_dir`, `--build_dir`, `--frequency`, `--event`, `--call-graph`, `--perf`,
-`--output`, and `--overwrite`.
-
-Frame-pointer unwinding is the default and requires a configuration that preserves frame pointers. Use
-`--call-graph dwarf` when profiling an optimized configuration that omits them.
-
-Like `run`, `profile` supports target-based project discovery and NVIDIA PRIME offload. Executables supplied by a
-package still need an explicit consumer project, because more than one project may build the same package target:
+Generate the CMake files and configure the build directory. Use `--build_dir DIR` to override
+the [project defaults](configuration.md). Pass additional CMake options after `--`.
 
 ```bash
-yae profile --project_dir /path/to/project --output /tmp/profile package_example -- --example-argument
+yae configure --build_dir build-debug -- -DCMAKE_BUILD_TYPE=Debug
 ```
 
-Speedscope processes `profile.linux-perf.txt` locally in the browser. Profiling requires Linux and a `perf` package
-matching the running kernel.
+### `yae build [targets...]`
+
+Configure and build the named CMake targets. Without targets, use
+`default_configuration.build_targets` or CMake's default target set.
+
+```bash
+yae build -p demo --build_dir build-debug demo_app
+```
+
+### `yae run [target] [-- args...]`
+
+Build and run the selected executable or `default_configuration.run_target`. The process inherits
+the directory from which you invoked YAE. On systems with
+NVIDIA PRIME, YAE uses `prime-run` or the PRIME environment variables for discrete GPU offload.
+
+```bash
+yae run -p demo demo_app -- --help
+```
+
+### `yae test`
+
+Configure the project, build all default CMake targets and run CTest. Use `-j` or `--jobs` to
+set parallel test jobs and `-R` or `--tests-regex` to filter test names.
+
+### `yae profile --output DIR [target] [-- args...]`
+
+Build an executable, record Linux `perf` samples and export a profile for
+[Speedscope](https://www.speedscope.app). This requires a `perf` package matching the running
+kernel. The build honours the project's configuration and `local-config.json`.
+
+The output directory contains a dedicated build by default, `perf.data` and
+`profile.linux-perf.txt`. Use `--build_dir` to select another build and `--overwrite` to replace
+existing profile files. Sampling options include `--frequency`, `--event`, `--call-graph` and
+`--perf`. Default unwinding needs frame pointers. Use `--call-graph dwarf` if the compiler
+omits them.
+
+## Inspection and maintenance
 
 ### `yae list`
-List project modules. See [Project model](project-model.md) for module origins and types.
 
-| Flag | Meaning |
-| --- | --- |
-| `-e`, `--executables` / `-l`, `--libraries` | Restrict to executables or libraries. |
-| `--project` / `--support` / `--external` / `--all` | Restrict to (or include all) module origins. Default is project modules only. |
-| `--plain` | Machine-readable rows instead of a table. |
-
-Rows are sorted by name and show the type as `exe`/`lib`; the modules directory is printed above the table. With no
-project known, `yae list --all` lists modules across every cloned project under `YAE_CLONED_REPOSITORIES_DIR` (deduped
-by on-disk location). See [Repositories](repositories.md#listing-from-anywhere).
+List [project modules](project-model.md#module-origins). Select executables with `-e` or
+`--executables`, libraries with `-l` or `--libraries`. Select module origins with `--local`,
+`--support`, `--external` or `--all`. Use `--plain` for rows without table formatting.
 
 ### `yae git-status`
-Show the git working-tree status of the project checkout, every checkout under the standard
-`<owner>/<repository>/<ref>` layout, and nonstandard paths recorded in `registry.json`. By default only repositories
-with something to report are shown: working-tree changes (staged, unstaged, or untracked), commits the upstream branch
-does not have yet (`N commits not pushed`), or a branch that has no upstream at all. Detached checkouts (dependencies
-pinned to tags) and repositories without remotes are not reported as unpushed. `--all` also lists clean repositories
-and registered non-git paths. Works from a project or, with no project known, against `YAE_CLONED_REPOSITORIES_DIR`
-alone.
+
+Report changes and unpushed work in workspace repositories. Add `--all` to include clean checkouts.
 
 ### `yae format`
-Apply `clang-format -i` to changed source files. `--all` formats every existing tracked and non-ignored untracked
-source, including unmodified files; deleted files remain untouched. `--tool` overrides the `clang-format` executable.
-Source suffixes: `.c .cc .cpp .cxx .cu .h .hh .hpp .hxx`.
 
-Unlike project commands, `format` works in any Git work tree without a `yae_project.json`. It resolves the repository
-root from the current directory, `--repository_dir`, the backward-compatible `--project_dir` alias, or
-`YAE_PROJECT_DIR`; invoking it from a nested directory still formats changes across the whole repository.
+Apply `clang-format -i` to changed C, C++ and CUDA files in a Git worktree. Use
+`--repository_dir PATH` to select a repository, `--tool PATH` for a particular formatter or
+`--all` for every tracked and non-ignored untracked source file. A package checkout can be
+formatted independently of a project.
 
-### `yae tidy [-- clang-tidy args...]`
-Run `clang-tidy` on changed C, C++, and CUDA translation units. `--all` checks every existing tracked and non-ignored
-untracked translation unit, including unmodified files; `--tool` overrides the `clang-tidy` executable. Extra arguments
-after `--` are forwarded to `clang-tidy`.
+### `yae tidy [-- args...]`
 
-`tidy` works in any Git work tree like `format`, but requires an existing `compile_commands.json`. It uses
-`--build_dir`, the YAE project's configured build directory, or `<repository>/build`, in that order. This lets a package
-use a consumer's compilation database, for example:
+Run `clang-tidy` on changed translation units. Use `--all` for all translation units and
+`--tool PATH` for a specific executable. In a workspace, YAE uses the active [compilation database](repositories.md#editor-setup)
+by default. Select the consumer's build directory when checking an independent package.
 
 ```bash
-yae tidy --repository_dir /path/to/klvk --build_dir /path/to/verlet/build
+yae tidy --repository_dir deps/math --build_dir demo/build
 ```
 
 ### `yae cleanup`
-Re-sync git submodules (if any) and then run `git clean -ffdX`. **This deletes all git-ignored files** in the project
-(build directories, generated artifacts, etc.), so use it deliberately. Flags: `--project_dir`.
+
+Run the CMake `clean` target in the selected project’s build directory. Use `--build_dir DIR`
+to select a different build. YAE checks the source and build paths recorded in `CMakeCache.txt`
+before cleaning. Other ignored files and Git submodules are left alone.
 
 ### `yae self-test`
-Run YAE's built-in self-test against a bundled fixture project. See [Self test](self-test.md). Flag: `--yae-root`.
+
+Run the [integration test](self-test.md). Use `--yae-root` to select a YAE checkout
+containing the test fixtures.

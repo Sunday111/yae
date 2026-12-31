@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import re
 
+from yae.errors import ModuleGraphError
 from yae.global_context import GlobalContext
-from yae.module import Module
-from yae.module import ModuleType
+from yae.module import Module, ModuleType
 
 
 @dataclass(frozen=True)
@@ -15,61 +16,51 @@ class ModuleSourcePath:
 
 
 class CMakePathResolver:
-    cloned_repositories_var_name = "YAE_CLONED_REPOSITORIES_DIR"
-    project_root_var_name = "YAE_PROJECT_ROOT"
-    support_root_var_name = "YAE_SUPPORT_ROOT"
+    """Express paths relative to the project or a logical checkout, never a machine's layout."""
 
     def __init__(self, ctx: GlobalContext):
-        self.ctx = ctx
+        self.project = ctx.root_dir.resolve()
+        # Prefer the most specific checkout when resolving a package inside another tree.
+        self.checkouts = sorted(
+            ((root.resolve(), key) for key, root in ctx.checkout_paths.items()),
+            key=lambda pair: (-len(pair[0].parts), pair[1]),
+        )
+        self.required: dict[Path, set[str | None]] = {}
 
-    def source_path(self, path: Path, *, prefer_project_root: bool = False) -> str:
+    @staticmethod
+    def variable(key: Path) -> str:
+        # CMake allows slash, dot and dash in variable names. Keep keys distinct.
+        return "YAE_REPO_" + re.sub(
+            r"[^a-zA-Z0-9./+-]", lambda m: f"_{ord(m[0]):x}_", key.as_posix()
+        )
+
+    def _repository(self, key: Path, option: str | None) -> str:
+        self.required.setdefault(key, set()).add(option)
+        return "${" + self.variable(key) + "}"
+
+    def _locate(self, path: Path, option: str | None, *, project_relative: bool = False) -> ModuleSourcePath:
         path = path.resolve()
-        if prefer_project_root and path.is_relative_to(self.ctx.root_dir) and not path.is_relative_to(
-            self.ctx.project_config.default_cloned_repositories_dir
-        ):
-            rel_path = path.relative_to(self.ctx.root_dir)
-            return f"${{CMAKE_CURRENT_SOURCE_DIR}}/{rel_path.as_posix()}"
-        if path.is_relative_to(self.ctx.project_config.cloned_repositories_dir):
-            rel_path = path.relative_to(self.ctx.project_config.cloned_repositories_dir)
-            return f"${{{self.cloned_repositories_var_name}}}/{rel_path.as_posix()}"
-        if (
-            path.is_relative_to(self.ctx.root_dir)
-            and not path.is_relative_to(self.ctx.project_config.default_cloned_repositories_dir)
-        ):
-            rel_path = path.relative_to(self.ctx.root_dir)
-            return f"${{CMAKE_CURRENT_SOURCE_DIR}}/{rel_path.as_posix()}"
-        return path.as_posix()
+        if path.is_relative_to(self.project):
+            relative = path.relative_to(self.project)
+            if project_relative:
+                return ModuleSourcePath(relative, relative.as_posix())
+            return ModuleSourcePath(relative, "${CMAKE_CURRENT_SOURCE_DIR}" + self._suffix(relative))
+        for checkout, key in self.checkouts:
+            if path.is_relative_to(checkout):
+                relative = path.relative_to(checkout)
+                return ModuleSourcePath(key / relative, self._repository(key, option) + self._suffix(relative))
+        raise ModuleGraphError(f"Source directory is not part of the resolved workspace: {path}")
 
-    def module_source_path(self, module: Module, *, prefer_project_root: bool = False) -> ModuleSourcePath:
+    @staticmethod
+    def _suffix(relative: Path) -> str:
+        return "/" + relative.as_posix() if relative.parts else ""
+
+    def source_path(self, path: Path, option: str | None = None) -> str:
+        return self._locate(path, option).cmake_path
+
+    def module_source_path(self, module: Module) -> ModuleSourcePath:
         if module.module_type == ModuleType.GITCLONE:
-            module_local_path = Path(module.local_path)
-            module_sources_path = f"${{{self.cloned_repositories_var_name}}}/{module_local_path.as_posix()}"
-            return ModuleSourcePath(local_path=module_local_path, cmake_path=module_sources_path)
-
-        if (
-            prefer_project_root
-            and module.root_dir.is_absolute()
-            and module.root_dir.is_relative_to(self.ctx.root_dir)
-            and not module.root_dir.is_relative_to(self.ctx.project_config.default_cloned_repositories_dir)
-        ):
-            module_local_path = module.root_dir.relative_to(self.ctx.root_dir)
-            return ModuleSourcePath(local_path=module_local_path, cmake_path=module_local_path.as_posix())
-
-        if module.root_dir.is_absolute() and module.root_dir.is_relative_to(self.ctx.project_config.cloned_repositories_dir):
-            module_local_path = module.root_dir.relative_to(self.ctx.project_config.cloned_repositories_dir)
-            module_sources_path = f"${{{self.cloned_repositories_var_name}}}/{module_local_path.as_posix()}"
-            return ModuleSourcePath(local_path=module_local_path, cmake_path=module_sources_path)
-
-        if (
-            module.root_dir.is_absolute()
-            and module.root_dir.is_relative_to(self.ctx.root_dir)
-            and not module.root_dir.is_relative_to(self.ctx.project_config.default_cloned_repositories_dir)
-        ):
-            module_local_path = module.root_dir.relative_to(self.ctx.root_dir)
-            return ModuleSourcePath(local_path=module_local_path, cmake_path=module_local_path.as_posix())
-
-        return ModuleSourcePath(local_path=module.root_dir, cmake_path=module.root_dir.as_posix())
-
-    def emit_default_cloned_repositories_dir(self) -> str:
-        rel_path = self.ctx.project_config.default_cloned_repositories_dir.relative_to(self.ctx.root_dir)
-        return f"${{CMAKE_CURRENT_SOURCE_DIR}}/{rel_path.as_posix()}"
+            # An omitted GitClone may have no physical checkout at generation time.
+            key = module.local_path
+            return ModuleSourcePath(key, self._repository(key, module.build_option))
+        return self._locate(module.root_dir, module.build_option, project_relative=True)

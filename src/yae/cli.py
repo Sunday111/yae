@@ -21,7 +21,6 @@ logger = get_logger(__name__)
 def create_parser(commands: list[Command]) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="yae")
     parser.add_argument("-v", "--verbose", action="store_true", help="Show verbose yae diagnostics")
-    parser.add_argument("--clone-progress", action="store_true", help="Show git clone progress while fetching repositories")
     subparsers = parser.add_subparsers(dest="command")
 
     for command in commands:
@@ -68,7 +67,7 @@ def log_path(context: CommandContext, commands: list[Command]) -> Path | None:
     about to run asked for one."""
     if not any(command.wants_log for command in commands):
         return None
-    return context.log_project_dir() / "yae.log"
+    return context.project_dir() / "yae.log"
 
 
 def main() -> None:
@@ -83,9 +82,14 @@ def main() -> None:
 
     context = CommandContext.from_args(args)
     plan = execution_list(commands_by_name[args.command], commands_by_name)
-    configure_logging(verbose=args.verbose, log_path=log_path(context, plan))
+    configure_logging(verbose=args.verbose)
     try:
-        run_commands(plan, context, args)
+        all_members = args.command in ("build", "test") and args.workspace
+        contexts = context.members() if all_members else [context]
+        for member in contexts:
+            if path := log_path(member, plan):
+                configure_logging(verbose=args.verbose, log_path=path)
+            run_commands(plan, member, args)
     except YaeError as error:
         # Expected failure: a single clean message, no traceback.
         logger.error("%s", error)

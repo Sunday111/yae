@@ -15,6 +15,7 @@ from yae.commands.repository_files import collect_repository_files
 from yae.commands.repository_files import resolve_repository_dir
 from yae.errors import ProjectError
 from yae.yae_logging import get_logger
+from yae.workspace import Workspace
 
 
 logger = get_logger(__name__)
@@ -65,6 +66,9 @@ class TidyCommand(Command):
     def _get_build_dir(repository_dir: Path, build_dir_override: Path | None) -> Path:
         if build_dir_override is not None:
             return build_dir_override
+        workspace = Workspace.find(repository_dir)
+        if workspace is not None:
+            return workspace.root
         if (repository_dir / yae_constants.PROJECT_CONFIG_FILE_NAME).is_file():
             return get_build_dir(repository_dir, None)
         return repository_dir / yae_constants.DEFAULT_BUILD_DIR_NAME

@@ -1,6 +1,6 @@
 from yae.commands.build import BuildCommand
 from yae.commands.cleanup import CleanupCommand
-from yae.commands.clone import CloneCommand
+from yae.commands.workspace import workspace_commands
 from yae.commands.configure import ConfigureCommand
 from yae.commands.format import FormatCommand
 from yae.commands.generate import GenerateCommand
@@ -15,7 +15,7 @@ from yae.commands.tidy import TidyCommand
 
 def create_commands():
     return [
-        CloneCommand(),
+        *workspace_commands(),
         GenerateCommand(),
         ConfigureCommand(),
         BuildCommand(),

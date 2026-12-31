@@ -171,3 +171,16 @@ def test_tidy_requires_compilation_database(tmp_path: Path) -> None:
             _context(repository),
             argparse.Namespace(all=True, tool="test-clang-tidy", tidy_args=[]),
         )
+
+
+def test_tidy_uses_workspace_database_for_dependency(tmp_path: Path, monkeypatch) -> None:
+    repository = tmp_path / "deps" / "package"
+    _make_repository(repository, {"main.cpp": "int main() {}\n"})
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "yae_project.json").write_text('{"name":"app"}')
+    (tmp_path / "yae_workspace.json").write_text(
+        '{"version":1,"projects":["app"],"active_project":"app","overrides":{}}'
+    )
+    _write_compilation_database(tmp_path)
+    command, cwd = _run_tidy(monkeypatch, repository, check_all=True)
+    assert cwd == repository and command[1] == f"-p={tmp_path}"

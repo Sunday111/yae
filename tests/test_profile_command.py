@@ -19,6 +19,9 @@ from yae.errors import ProjectError
 def project(tmp_path: Path) -> Path:
     project_dir = tmp_path / "project"
     project_dir.mkdir()
+    (tmp_path / "yae_workspace.json").write_text(
+        json.dumps({"version": 1, "projects": ["project"], "active_project": "project", "overrides": {}})
+    )
     (project_dir / "yae_project.json").write_text(
         json.dumps({"default_configuration": {"run_target": "app"}}),
         encoding="utf-8",
@@ -45,8 +48,6 @@ def context(project_dir: Path, build_dir: Path | None = None) -> CommandContext:
     return CommandContext.from_args(
         argparse.Namespace(
             build_dir=build_dir,
-            clone_progress=False,
-            cloned_repositories_dir=None,
             project_dir=project_dir,
         )
     )

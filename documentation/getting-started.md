@@ -1,73 +1,117 @@
-# Getting Started
-
-This guide takes you from nothing to a built-and-running project.
+# Getting started
 
 ## Requirements
 
-- **[uv](https://docs.astral.sh/uv/)** on your `PATH`. The `yae` launcher runs the Python tool through `uv`, which
-  creates a local virtual environment in `.venv` and caches dependencies in `.cache/uv`. Dependencies are declared in
-  `pyproject.toml` and pinned in `uv.lock`; nothing is installed globally.
-- **git**, **CMake 3.29 or newer**, **Ninja** (the default generator), and a working C++ toolchain.
-- **Python 3.12 or newer** on your `PATH`, for projects that stage content (`CopyDirectoriesAfterBuild`): the build
-  runs a script to stage it. This one is a requirement of the *generated project*, not of YAE, so it
-  applies to anyone building it — see
-  [Generated CMake](generated-cmake.md#building-without-yae). It is separate from the interpreter `uv`
-  manages for YAE itself.
-- For CUDA projects, the **CUDA toolkit**.
+Install Git, [uv](https://docs.astral.sh/uv/), CMake 3.29 or newer, Ninja and a C++ toolchain.
+CUDA projects also require the CUDA toolkit. Projects that stage content need Python 3.12 or newer
+available to CMake, including when you build without the YAE launcher.
 
-## Installing the `yae` launcher
+The launcher uses uv to run the Python package from this checkout. By default it keeps the virtual
+environment in `.venv` and the uv cache in `.cache/uv` beside the launcher.
 
-Clone this repository and use the `yae` script at its root:
+## Install the launcher
+
+Run this once from the directory where you keep tools.
 
 ```bash
 git clone https://github.com/Sunday111/yae
-./yae/yae --help
+mkdir -p "$HOME/.local/bin"
+ln -s "$PWD/yae/yae" "$HOME/.local/bin/yae"
 ```
 
-For convenience, put it on your `PATH` with a symlink so you can call it as `yae` from anywhere:
+If needed, add the following line to your shell profile and run it in the current shell.
 
 ```bash
-sudo ln -sf "$PWD/yae/yae" /usr/bin/yae
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
-The rest of the docs assume `yae` is callable directly.
+Check the installation with `yae --help`.
 
-## Build and run an existing project
+## Try the bundled example
 
-If you already have a project checkout (a directory containing `yae_project.json`), run YAE from inside it:
-
-```bash
-cd path/to/project
-yae build     # clone dependencies, generate CMake, configure, and build
-yae run       # (re)build, then run the project's default executable
-```
-
-`yae build` runs the whole chain for you — you do not need to run `generate` or `configure` first. See
-[Commands](commands.md) for the individual steps and how they depend on each other.
-
-## Clone a project with YAE
-
-`yae clone` fetches a project checkout into your cloned-repositories directory:
+From the YAE checkout, copy the [minimal project](../tests/fixtures/minimal_project) into
+a new temporary workspace. This leaves your own projects untouched.
 
 ```bash
-export YAE_CLONED_REPOSITORIES_DIR="$HOME/yae_repositories"
-yae clone https://github.com/Sunday111/verlet_cuda
-cd "$YAE_CLONED_REPOSITORIES_DIR/Sunday111/verlet_cuda/main"
+work=$(mktemp -d)
+cp -R tests/fixtures/minimal_project "$work/demo"
+cd "$work"
+yae workspace create . --project_dir ./demo
+yae lock
+yae workspace sync
 yae run
 ```
 
-With `YAE_CLONED_REPOSITORIES_DIR` set you don't even need to `cd`: `yae run verlet_cuda` from any directory finds the
-checkout by its target name. See [Repositories & running from anywhere](repositories.md).
+The example builds a library and an executable, then stages content alongside the executable.
+Try `yae list` to see the targets and `yae workspace status` to inspect the workspace.
 
-## What YAE produces
+## Open a project
 
-YAE's job is to **fetch dependencies** and **generate `CMakeLists.txt` files**, which are committed to the project. Once
-generated, those files build with plain `cmake` — YAE is not required to configure or build. See
-[Generated CMake](generated-cmake.md).
+Choose one of the following starting points. The examples assume a project named `demo`.
+Substitute your own repository URL and paths.
 
-## Next steps
+### Clone a project
 
-- [Commands](commands.md) — the full command reference.
-- [Project model](project-model.md) — how to author `yae_project.json`, packages, and modules.
-- [Repositories & running from anywhere](repositories.md) — dependency fetching, path resolution, `YAE_PROJECT_DIR`.
-- [Configuration](configuration.md) — `local-config.json`, compiler/generator settings, pinning the support package.
+```bash
+yae clone https://github.com/owner/demo --workspace_dir "$HOME/work/demo"
+cd "$HOME/work/demo"
+```
+
+Omit `--workspace_dir` to use `$YAE_DATA_DIR/workspaces/demo`. The default data directory is
+`~/yae_data`. The default ref is `main`. Supply a branch or tag after the URL to select another
+revision. The project directory takes the repository name.
+
+### Use a checkout inside a workspace
+
+For a checkout at `~/work/demo/demo` containing `yae_project.json`, register it in place.
+
+```bash
+cd "$HOME/work/demo"
+yae workspace create . --project_dir ./demo
+```
+
+### Work from a checkout elsewhere
+
+```bash
+yae workspace create "$HOME/work/demo" --project_dir /path/to/source
+cd "$HOME/work/demo"
+```
+
+YAE creates a Git worktree from the source's committed state. Save any changes you want in the
+new worktree in a commit first. The directory name comes from `name` in `yae_project.json` and
+keeps its original case. Continue work in the workspace copy. Both cloned and imported projects
+start at a detached commit. Create a branch there before committing your changes.
+
+## Build and run
+
+For a project without a lockfile, run `yae lock` once and review the resulting `yae.lock.json`.
+Commit it with the project. If a lockfile is already present, use it for the first build.
+After creating or changing a lock, run `yae workspace sync` to populate the worktrees.
+
+```bash
+yae workspace status
+yae build
+yae run
+```
+
+`build` generates the CMake files, configures the build directory and builds the default targets.
+`run` builds and starts the default executable. Use `yae list --executables` to find a target
+if the project has no default executable.
+
+Commit generated `CMakeLists.txt` files alongside the manifests that define them. See
+[workspaces and locks](repositories.md) for reproducible builds and [the command reference](commands.md)
+for target selection and passing arguments.
+
+## Bash completion
+
+With `bash-completion` installed, run this from the YAE tool checkout.
+
+```bash
+completion_dir="${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions"
+mkdir -p "$completion_dir"
+ln -s "$PWD/completions/yae.bash" "$completion_dir/yae"
+```
+
+Bash loads the script when you complete `yae`. It offers commands, flags, directories and fixed choices.
+To refresh an existing shell, run `source "$completion_dir/yae"`. After changing the argument parser,
+regenerate the script from the tool checkout with `uv run python -m yae.completion > completions/yae.bash`.

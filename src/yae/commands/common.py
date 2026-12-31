@@ -12,11 +12,8 @@ from yae import yae_constants
 from yae.cmake_project import generate_project_files
 from yae.errors import ProjectError
 from yae.local_config import get_default_configuration
-from yae.module import Module
-from yae.module import ModuleType
 from yae.resolver import ResolvedProject
-from yae.resolver import resolve_project
-from yae.settings import ResolvedSettings
+from yae.settings import data_dir
 from yae.toolchain import generate_toolchain_file
 from yae.toolchain import read_default_toolchain_configuration
 from yae.yae_logging import get_logger
@@ -64,61 +61,9 @@ def run_subprocess(
         raise subprocess.CalledProcessError(return_code, command)
 
 
-def _has_local_executable_module(project_dir: Path, module_name: str) -> bool:
-    excluded_dir_names = {yae_constants.DEFAULT_BUILD_DIR_NAME, yae_constants.CLONED_REPOSITORIES_DIRECTORY_NAME}
-    for module_file in project_dir.rglob(f"{module_name}{yae_constants.MODULE_EXT}"):
-        if excluded_dir_names & set(module_file.relative_to(project_dir).parts):
-            continue
-        if Module(module_file).module_type == ModuleType.EXECUTABLE:
-            return True
-    return False
-
-
-def find_cloned_project_dirs(cloned_repositories_dir: Path) -> list[Path]:
-    """Finds `{owner/repo}/{ref}` project checkouts directly under a cloned
-    repositories root (the shared layout both `yae clone` and dependency
-    resolution produce), ignoring anything nested more deeply."""
-    if not cloned_repositories_dir.is_dir():
-        return []
-    pattern = f"*/*/*/{yae_constants.PROJECT_CONFIG_FILE_NAME}"
-    return [project_file.parent for project_file in sorted(cloned_repositories_dir.glob(pattern))]
-
-
-def find_project_dir_by_run_target(cloned_repositories_dir: Path, run_target: str) -> Path | None:
-    """Searches `{owner/repo}/{ref}` checkouts under a cloned repositories root
-    (the shared layout both `yae clone` and dependency resolution produce) for one
-    that locally declares an executable module named `run_target`, without
-    resolving any project's dependencies.
-    """
-    candidates = [
-        project_dir
-        for project_dir in find_cloned_project_dirs(cloned_repositories_dir)
-        if _has_local_executable_module(project_dir, run_target)
-    ]
-
-    if len(candidates) > 1:
-        joined = ", ".join(candidate.as_posix() for candidate in candidates)
-        raise ProjectError(
-            f"Multiple cloned projects under {cloned_repositories_dir} provide an executable named "
-            f"'{run_target}': {joined}. Use --project_dir to disambiguate."
-        )
-
-    return candidates[0] if candidates else None
-
-
-def run_project_file_generation(
-    project_dir: Path,
-    cloned_repositories_dir: Path | None,
-    show_clone_progress: bool = False,
-    resolved_project: ResolvedProject | None = None,
-) -> None:
+def run_project_file_generation(project_dir: Path, resolved_project: ResolvedProject) -> None:
     logger.info("Generating CMake files for %s", project_dir)
-    generate_project_files(
-        project_dir=project_dir,
-        cloned_repositories_dir=cloned_repositories_dir,
-        show_clone_progress=show_clone_progress,
-        resolved_project=resolved_project,
-    )
+    generate_project_files(project_dir, resolved_project=resolved_project)
 
 
 def resolve_project_path(project_dir: Path, value: str) -> Path:
@@ -141,31 +86,12 @@ def get_build_dir(project_dir: Path, build_dir_override: Path | None) -> Path:
     return resolve_project_path(project_dir, default_configuration.get("build_dir", yae_constants.DEFAULT_BUILD_DIR_NAME))
 
 
-def find_executable_module(
-    project_dir: Path,
-    cloned_repositories_dir: Path | None,
-    module_name: str,
-    show_clone_progress: bool = False,
-) -> Module | None:
-    resolved_project = resolve_project(
-        project_dir=project_dir,
-        cloned_repositories_dir=cloned_repositories_dir,
-        show_clone_progress=show_clone_progress,
-    )
-    module = resolved_project.module_registry.find(module_name)
-    if module is None or module.module_type != ModuleType.EXECUTABLE:
-        return None
-    return module
-
-
 def run_cmake_configure(
     project_dir: Path,
-    cloned_repositories_dir: Path | None,
     build_dir_override: Path | None,
     extra_cmake_args: list[str],
 ) -> None:
     default_configuration = get_default_configuration(project_dir)
-    settings = ResolvedSettings.from_project(project_dir, cloned_repositories_dir)
     build_dir = get_build_dir(project_dir, build_dir_override)
     logger.info("Configuring CMake project in %s", build_dir)
 
@@ -195,10 +121,9 @@ def run_cmake_configure(
             if "yae-toolchain" in default_configuration
             else read_default_toolchain_configuration()
         )
-        toolchain_file = generate_toolchain_file(toolchain_configuration, settings.cloned_repositories_dir)
+        toolchain_file = generate_toolchain_file(toolchain_configuration, data_dir())
         command.append(f"-DCMAKE_TOOLCHAIN_FILE={toolchain_file.as_posix()}")
     _validate_cached_yae_toolchain(build_dir, toolchain_file)
-    command.append(f"-DYAE_CLONED_REPOSITORIES_DIR={settings.cloned_repositories_dir.as_posix()}")
     command.extend(extra_cmake_args)
 
     run_subprocess(command, env=environment)

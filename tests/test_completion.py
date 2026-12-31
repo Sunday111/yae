@@ -41,6 +41,15 @@ def test_generated_script_is_current():
 
 
 @pytest.mark.parametrize(('words', 'expected'), [
+    (('yae', 'workspace', 'cre'), ['create']),
+    (('yae', 'workspace', 'status', '--j'), ['--json']),
+    (('yae', 'workspace', 'create', 'example', '--fr'), ['--frozen']),
+    (('yae', 'workspace', 'sync', '--lo'), ['--locked']),
+    (('yae', 'clone', '--wo'), ['--workspace_dir']),
+    (('yae', 'metadata', '--format-version', ''), ['1']),
+    (('yae', 'build', '--w'), ['--workspace']),
+    (('yae', 'test', '--f'), ['--frozen']),
+    (('yae', 'run', '-p', 'member', '--off'), ['--offline']),
     (('yae', 'git-'), ['git-status']),
     (('yae', '--verbose', 'git-'), ['git-status']),
     (('yae', 'git-status', '--a'), ['--all']),

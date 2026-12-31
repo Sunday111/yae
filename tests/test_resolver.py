@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from yae.cloned_repository_registry import ClonedRepositoryRegistry
 from yae.errors import ModuleGraphError
 from yae.global_context import GlobalContext
 from yae.repository_fetcher import RepositoryFetcher
@@ -42,8 +41,9 @@ def test_shared_checkout_expands_required_packages(tmp_path: Path, monkeypatch, 
 
     monkeypatch.setattr(RepositoryFetcher, "ensure", ensure)
 
-    ctx = GlobalContext(project, repositories)
-    packages = gather_packages(ctx, RepositoryFetcher(ctx, ClonedRepositoryRegistry(ctx)))
+    ctx = GlobalContext(project)
+    ctx.checkout_paths = {path.relative_to(repositories): path for path in (shared, transitive)}
+    packages = gather_packages(ctx, RepositoryFetcher())
 
     assert {package.name for package in packages} == {"app", "yae-support", "a", "b", "c"}
     assert fetched == [Path("example/shared/main"), Path("example/transitive/main")]
@@ -66,5 +66,6 @@ def test_shared_checkout_rejects_conflicting_dependency_links(tmp_path: Path, mo
     monkeypatch.setattr(RepositoryFetcher, "ensure", lambda *args: True)
 
     with pytest.raises(ModuleGraphError, match="Packages with the same address must be identical"):
-        ctx = GlobalContext(project, repositories)
-        gather_packages(ctx, RepositoryFetcher(ctx, ClonedRepositoryRegistry(ctx)))
+        ctx = GlobalContext(project)
+        ctx.checkout_paths = {shared.relative_to(repositories): shared}
+        gather_packages(ctx, RepositoryFetcher())

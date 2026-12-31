@@ -3,6 +3,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
+import re
 import shutil
 import tarfile
 import tempfile
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Iterator
 
 from yae.errors import FetchError
-from yae.module import Module
+from yae.module import BinaryArtifact, Module
 from yae.system_triple import current_system_triple
 from yae.yae_logging import get_logger
 
@@ -67,16 +68,20 @@ def _exclusive_file_lock(path: Path) -> Iterator[None]:
 class BinaryArtifactFetcher:
     """Downloads, verifies, and unpacks a binary dependency's release archive.
 
-    The counterpart to RepositoryFetcher for `ModuleType.BINARY`: it selects the
-    artifact for the host triple, streams it to a temporary file while hashing,
-    checks the pinned SHA-256, and extracts once into the module's per-triple
-    directory. A marker file records the checksum that produced the current unpack
-    so a matching one is reused and a changed pin forces a clean refetch.
+    Matching installs remain local to each module. Workspaces can share a
+    directory of compressed archives keyed by SHA-256. Cached bytes are checked
+    against the module pin on every installation, including offline.
     """
+
+    def __init__(self, cache: Path | None = None, offline: bool = False):
+        self.__cache = cache
+        self.__offline = offline
 
     def ensure(self, module: Module) -> None:
         triple = current_system_triple()
         artifact = module.select_artifact(triple)
+        if not isinstance(artifact.sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", artifact.sha256):
+            raise FetchError(f"Invalid SHA-256 for binary dependency {module.name}")
         try:
             extract_dir = self.__prepare_extract_dir(module, triple)
             lock_path = extract_dir.parent / f".{extract_dir.name}.lock"
@@ -105,8 +110,7 @@ class BinaryArtifactFetcher:
                     archive = Path(download_dir) / "artifact"
                     staged_extract = Path(staging_root) / "extract"
                     staged_extract.mkdir()
-                    self.__download(artifact.url, archive)
-                    self.__verify(archive, artifact.sha256, artifact.url)
+                    self.__fetch(artifact, archive)
                     self.__extract(archive, staged_extract)
                     staged_marker = staged_extract / _MARKER_NAME
                     if staged_marker.exists() or _is_path_link(staged_marker):
@@ -141,6 +145,48 @@ class BinaryArtifactFetcher:
                 f"{extract_dir}"
             )
         return extract_dir
+
+    def __fetch(self, artifact: BinaryArtifact, archive: Path) -> None:
+        cache = self.__cache
+        if cache is None:
+            self.__download_verified(artifact, archive)
+            return
+
+        entry = cache / artifact.sha256.lower()
+        lock = entry.with_suffix(".lock")
+        if any(_is_path_link(path) for path in (cache.parent, cache, entry, lock)):
+            raise FetchError(f"Unexpected symlink or junction in binary cache {entry}")
+        if self.__offline:
+            if not entry.is_file():
+                raise FetchError(f"Binary dependency {artifact.url} unavailable offline ({entry})")
+            self.__read_cached(entry, archive, artifact.sha256)
+            return
+
+        cache.mkdir(parents=True, exist_ok=True)
+        with _exclusive_file_lock(lock):
+            if entry.is_file():
+                try:
+                    self.__read_cached(entry, archive, artifact.sha256)
+                    return
+                except FetchError as err:
+                    logger.warning("%s. Downloading a fresh copy.", err)
+            self.__download_verified(artifact, archive)
+            # Publish only verified bytes, even when the cache is on a different volume.
+            with tempfile.TemporaryDirectory(dir=cache) as staging:
+                pending = Path(staging) / "artifact"
+                shutil.copyfile(archive, pending)
+                pending.replace(entry)
+
+    def __read_cached(self, entry: Path, archive: Path, sha256: str) -> None:
+        # Verify and unpack the same private copy even if the shared entry changes.
+        shutil.copyfile(entry, archive)
+        self.__verify(archive, sha256, str(entry))
+
+    def __download_verified(self, artifact: BinaryArtifact, archive: Path) -> None:
+        if self.__offline:
+            raise FetchError(f"Cannot download binary dependency {artifact.url} offline")
+        self.__download(artifact.url, archive)
+        self.__verify(archive, artifact.sha256, artifact.url)
 
     def __download(self, url: str, destination: Path) -> None:
         try:
