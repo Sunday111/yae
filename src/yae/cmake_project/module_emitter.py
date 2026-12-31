@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from itertools import groupby
 from pathlib import Path
 from typing import Iterable
 
@@ -90,8 +91,16 @@ def emit_module_cmake_file(module: Module, module_registry: ModuleRegistry) -> N
             private_access = public_access
 
         gen.line(f"set_generic_compiler_options({module.name} {private_access})")
-        gen.target_link_libraries(module.name, public_access, _to_cmake_modules(module.public_dependencies, module_registry))
-        gen.target_link_libraries(module.name, private_access, _to_cmake_modules(module.private_dependencies, module_registry))
+        # A shared module can also be built from a previously generated root.
+        options = {
+            dependency.build_option
+            for name in module.all_dependencies
+            if (dependency := module_registry.find(name)) and dependency.build_option
+        }
+        for option in sorted(options):
+            gen.option(option, True)
+        _emit_links(gen, module.name, public_access, module.public_dependencies, module_registry)
+        _emit_links(gen, module.name, private_access, module.private_dependencies, module_registry)
         gen.target_include_directories(module.name, public_access, [Path("code/public")])
         gen.target_include_directories(module.name, private_access, [Path("code/private")])
 
@@ -114,15 +123,16 @@ def emit_module_cmake_file(module: Module, module_registry: ModuleRegistry) -> N
         emit_copy_target(gen, module)
 
 
-
-def _to_cmake_modules(modules: Iterable[str], module_registry: ModuleRegistry) -> list[str]:
-    result = []
-    for name in modules:
-        module = module_registry.find(name)
+def _emit_links(
+    gen: CMakeGenerator, target: str, access: str, dependencies: Iterable[str], registry: ModuleRegistry
+) -> None:
+    def resolve(name: str) -> Module:
+        module = registry.find(name)
         if module is None:
-            raise RuntimeError(f"Unknown module dependency {name}")
-        if module.cmake_modular_targets:
-            result.extend(module.cmake_modular_targets)
-        else:
-            result.append(module.cmake_target_name)
-    return result
+            raise ModuleGraphError(f"Unknown module dependency {name}")
+        return module
+
+    for option, group in groupby(map(resolve, dependencies), key=lambda module: module.build_option):
+        targets = [name for module in group for name in module.cmake_modular_targets or [module.cmake_target_name]]
+        with gen.if_enabled(option) as block:
+            block.target_link_libraries(target, access, targets)

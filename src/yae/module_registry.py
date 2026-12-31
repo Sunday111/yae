@@ -16,6 +16,10 @@ class ModuleRegistry:
     def __init__(self):
         self.__lookup: dict[str, Module] = dict()
 
+    @property
+    def build_options(self) -> set[str]:
+        return {module.build_option for module in self.__lookup.values() if module.build_option}
+
     def find(self, module_name: str) -> Module | None:
         return self.__lookup.get(module_name, None)
 

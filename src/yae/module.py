@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Iterable, Generator
 from dataclasses import dataclass
 import enum
+import re
 from pathlib import Path
 
 from yae import json_utils
@@ -14,6 +15,14 @@ from yae.github_link import versioned_repo_path
 CPP_SUFFIXES = [".cpp"]
 HPP_SUFFIXES = [".hpp"]
 CUDA_SUFFIXES = [".cu"]
+
+
+def build_option_name(value: object) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+        raise ModuleGraphError(f"Expected a build option identifier, got {value!r}")
+    if value.upper() in {"ON", "OFF", "TRUE", "FALSE", "YES", "NO", "Y", "N", "IGNORE", "NOTFOUND"}:
+        raise ModuleGraphError(f"Build option {value!r} is a CMake boolean constant")
+    return value
 
 
 @dataclass(frozen=True)
@@ -47,6 +56,7 @@ class Module:
         self.__public_modules: list[str] = list()
         self.__module_type = ModuleType.LIBRARY
         json: dict = json_utils.read_json_file(file_path)
+        self.build_option = build_option_name(json["BuildOption"]) if "BuildOption" in json else None
         self.__read_module_type(json)
         self.__read_dependencies(json)
         if self.module_type == ModuleType.GITCLONE:
