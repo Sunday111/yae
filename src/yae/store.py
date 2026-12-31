@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 
 from yae.errors import YaeError
 from yae.git import normalize_url
-from yae.github_link import parse_repo_path_from_url, versioned_repo_path
+from yae.github_link import parse_repo_path_from_url
 
 
 _SHA = re.compile(r"[0-9a-fA-F]{40}")
@@ -93,24 +93,6 @@ class RepositoryStore:
             _git(bare, "update-ref", f"refs/yae/commits/{sha}", sha)
             return url, sha
 
-    def _seed(self, bare: Path, url: str, ref: str) -> bool:
-        """Import a legacy clone's remote-tracking ref, never its local branch."""
-        name = parse_repo_path_from_url(normalize_url(url.rstrip("/")))
-        if not name:
-            return False
-        source = self.data / versioned_repo_path(name, ref)
-        if not (source / ".git").exists() or not source.resolve().is_relative_to(self.data):
-            return False
-        origin = _git(source, "config", "--local", "--get", "remote.origin.url", optional=True)
-        if not origin or repository_key(origin) != repository_key(url):
-            return False
-        candidates = [ref] if _SHA.fullmatch(ref) else [f"refs/remotes/origin/{ref}", f"refs/tags/{ref}"]
-        for candidate in candidates:
-            if _git(source, "rev-parse", "--verify", "--quiet", candidate + "^{commit}", optional=True):
-                _git(bare, "fetch", "--update-shallow", "--no-tags", "--no-recurse-submodules", str(source), candidate)
-                return True
-        return False
-
     def _resolve(self, bare: Path, url: str, ref: str, refresh: bool = False) -> str:
         pinned = _SHA.fullmatch(ref)
         cache = f"refs/yae/resolved/{_digest(ref)}"
@@ -121,10 +103,9 @@ class RepositoryStore:
                 if pinned and commit != ref.lower():
                     raise YaeError(f"Expected a commit SHA, got {ref}")
                 return commit
-        if refresh or not self._seed(bare, url, ref):
-            if self.offline and not Path(repository_key(url)).is_absolute():
-                raise YaeError(f"Cannot fetch {url} {ref} offline")
-            _git(bare, "fetch", "--update-shallow", "--no-tags", "--no-recurse-submodules", "origin", ref)
+        if self.offline and not Path(repository_key(url)).is_absolute():
+            raise YaeError(f"Cannot fetch {url} {ref} offline")
+        _git(bare, "fetch", "--update-shallow", "--no-tags", "--no-recurse-submodules", "origin", ref)
         commit = _git(bare, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
         if pinned and commit != ref.lower():
             raise YaeError(f"Expected commit {ref} from {url}, got {commit}")
