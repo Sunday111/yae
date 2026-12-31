@@ -127,16 +127,18 @@ def test_ownership(tmp_path: Path, repo: Path):
     assert store.verify(url, dest) == sha
 
 
-def test_seed_uses_remote_tracking_commit(tmp_path: Path, repo: Path):
+def test_offline_resolution_ignores_standalone_clones(tmp_path: Path, repo: Path):
     data = tmp_path / "data"
     legacy = data / "Example" / "Demo" / "main"
     git(tmp_path, "clone", str(repo), str(legacy))
     git(legacy, "remote", "set-url", "origin", "git@github.com:Example/Demo.git")
     commit(legacy, "local")
     store = RepositoryStore(data, offline=True)
-    expected = git(repo, "rev-parse", "HEAD")
-    assert store.resolve("https://github.com/Example/Demo", "main") == expected
-    assert store.resolve("git@github.com:example/demo.git", "main") == expected
+    with pytest.raises(YaeError, match="offline"):
+        store.resolve("https://github.com/Example/Demo", "main")
+    url, sha = store.import_checkout(legacy)
+    assert store.resolve("https://github.com/example/demo", sha) == git(legacy, "rev-parse", "HEAD")
+    assert store.resolve(url, sha) == sha
 
 
 def test_shared_store(tmp_path: Path, repo: Path):
