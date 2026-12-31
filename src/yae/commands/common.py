@@ -9,13 +9,13 @@ import shutil
 import subprocess
 
 from yae import yae_constants
-from yae.cmake_project import generate_project_files
 from yae.errors import ProjectError
 from yae.local_config import get_default_configuration
-from yae.resolver import ResolvedProject
 from yae.settings import data_dir
 from yae.toolchain import generate_toolchain_file
 from yae.toolchain import read_default_toolchain_configuration
+from yae.workspace import Workspace
+from yae.workspace_build import build_settings
 from yae.yae_logging import get_logger
 
 
@@ -61,11 +61,6 @@ def run_subprocess(
         raise subprocess.CalledProcessError(return_code, command)
 
 
-def run_project_file_generation(project_dir: Path, resolved_project: ResolvedProject) -> None:
-    logger.info("Generating CMake files for %s", project_dir)
-    generate_project_files(project_dir, resolved_project=resolved_project)
-
-
 def resolve_project_path(project_dir: Path, value: str) -> Path:
     path = Path(value)
     if path.is_absolute():
@@ -82,8 +77,10 @@ def resolve_config_value(project_dir: Path, value: object) -> str:
 def get_build_dir(project_dir: Path, build_dir_override: Path | None) -> Path:
     if build_dir_override is not None:
         return build_dir_override
-    default_configuration = get_default_configuration(project_dir)
-    return resolve_project_path(project_dir, default_configuration.get("build_dir", yae_constants.DEFAULT_BUILD_DIR_NAME))
+    workspace = Workspace.find(project_dir)
+    default_configuration = build_settings(workspace.projects) if workspace else get_default_configuration(project_dir)
+    root = workspace.root if workspace else project_dir
+    return resolve_project_path(root, default_configuration.get("build_dir", yae_constants.DEFAULT_BUILD_DIR_NAME))
 
 
 def run_cmake_configure(
@@ -91,15 +88,20 @@ def run_cmake_configure(
     build_dir_override: Path | None,
     extra_cmake_args: list[str],
 ) -> None:
-    default_configuration = get_default_configuration(project_dir)
-    build_dir = get_build_dir(project_dir, build_dir_override)
+    workspace = Workspace.find(project_dir)
+    source = workspace.root / ".yae" if workspace else project_dir
+    default_configuration = build_settings(workspace.projects) if workspace else get_default_configuration(project_dir)
+    build_dir = build_dir_override or resolve_project_path(
+        workspace.root if workspace else project_dir,
+        default_configuration.get("build_dir", yae_constants.DEFAULT_BUILD_DIR_NAME),
+    )
     logger.info("Configuring CMake project in %s", build_dir)
 
     environment = os.environ.copy()
     for name, value in default_configuration.get("environment", {}).items():
         environment[name] = resolve_config_value(project_dir, value)
 
-    command = ["cmake", "-S", project_dir.as_posix(), "-B", build_dir.as_posix()]
+    command = ["cmake", "-S", source.as_posix(), "-B", build_dir.as_posix()]
     has_cli_generator = any(arg == "-G" or arg.startswith("-G") for arg in extra_cmake_args)
     if not has_cli_generator:
         generator = default_configuration.get("generator") or "Ninja"

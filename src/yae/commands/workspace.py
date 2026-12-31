@@ -6,14 +6,13 @@ from pathlib import Path
 
 from yae import git
 from yae.commands.base import Command, CommandContext, add_project_dir_argument, add_resolution_arguments
-from yae.commands.common import get_build_dir
 from yae.errors import ProjectError
 from yae.lockfile import LOCK, make_lock, pins, repository_name
 from yae.module import ModuleType
 from yae.resolution import resolve_member
 from yae.settings import data_dir
 from yae.store import RepositoryStore, repository_key
-from yae.workspace import MARKER, Workspace, child, exclusive, publish_database, read, registered, write
+from yae.workspace import MARKER, RESERVED_NAMES, Workspace, child, exclusive, read, registered, write
 
 
 def _add(ws: Workspace, source: Path | str, store: RepositoryStore, ref: str = "main") -> Path:
@@ -40,7 +39,7 @@ def _add(ws: Workspace, source: Path | str, store: RepositoryStore, ref: str = "
         if not isinstance(name, str):
             raise ProjectError("Missing project name")
         dest = child(ws.root, name)
-        if name in ("deps", "state", "projects") or dest in ws.projects:
+        if name in RESERVED_NAMES or dest in ws.projects:
             raise ProjectError(f"Reserved or duplicate project name: {name}")
         if url and commit:
             store.add(url, commit, dest)
@@ -49,8 +48,6 @@ def _add(ws: Workspace, source: Path | str, store: RepositoryStore, ref: str = "
                 raise ProjectError(f"No yae_project.json at {url} {commit}")
             records[name] = {"url": url, "commit": commit}
             write(managed, records)
-        if not ws.projects:
-            ws.config["active_project"] = name
         ws.config["projects"].append(name)
         ws.save()
         return dest
@@ -104,7 +101,7 @@ def _status(ws: Workspace) -> dict:
         rows.append(dict(path=str(folder.relative_to(ws.root)), head=git.run_git(folder, ["rev-parse", "HEAD"]) if folder.exists() else None,
                          branch=git.current_branch(folder) if folder.exists() else None, expected=record.get("commit"),
                          changes=git.status_short(folder) if folder.exists() else None, obsolete=obsolete))
-    return dict(root=str(ws.root), active_project=ws.config.get("active_project"),
+    return dict(root=str(ws.root), projects=ws.config["projects"],
                 overrides=ws.config.get("overrides", {}), checkouts=rows)
 
 
@@ -153,7 +150,6 @@ class WorkspaceCommand(Command):
         add = sub.add_parser("add")
         add.add_argument("source", type=Path)
         add_resolution_arguments(add)
-        sub.add_parser("use").add_argument("member")
         sub.add_parser("list")
         sub.add_parser("status").add_argument("--json", action="store_true")
         add_resolution_arguments(sub.add_parser("sync"))
@@ -166,19 +162,13 @@ class WorkspaceCommand(Command):
             return _create(args.directory.resolve(), args.project_dir.resolve(), context)
         if args.action == "list":
             for item in registered():
-                print(item.root, item.config.get("active_project", "-"))
+                print(item.root, *item.config["projects"])
             return
         if args.action == "remove":
             return _remove(args.directory.resolve(), args.apply)
         ws = context.workspace()
         if args.action == "add":
             _sync(_add(ws, args.source.resolve(), RepositoryStore(data_dir(), context.offline)), context)
-        elif args.action == "use":
-            with exclusive(ws.root):
-                ws.config = read(ws.root / MARKER)
-                ws.config["active_project"] = args.member
-                publish_database(ws.active, get_build_dir(ws.active, None))
-                ws.save()
         elif args.action == "sync":
             for project in ws.projects:
                 _sync(project, context)
@@ -187,7 +177,7 @@ class WorkspaceCommand(Command):
             if args.json:
                 print(json.dumps(status))
             else:
-                print(f"{ws.root}  active {status['active_project']}  overrides {status['overrides']}")
+                print(f"{ws.root}  projects {', '.join(status['projects'])}  overrides {status['overrides']}")
                 for row in status["checkouts"]:
                     flags = []
                     if row["obsolete"]:
@@ -271,7 +261,7 @@ class Metadata(Command):
                     show(key, "")
             return
         ws = context.workspace()
-        print(json.dumps(dict(version=1, project=project.name, projects=ws.config["projects"],
+        print(json.dumps(dict(version=1, project=project.name,
                               modules=modules, repositories=pins(project), **_status(ws)), indent=2))
 
 

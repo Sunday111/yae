@@ -7,12 +7,11 @@ _yae()
     local -A options=() kinds=() choices=() remainder=() commands=()
     commands[:]='workspace clone lock update metadata tree generate configure build run profile test list git-status format tidy cleanup self-test'
     options[:]='-h --help -v --verbose'
-    commands[workspace]='create add use list status sync remove'
+    commands[workspace]='create add list status sync remove'
     options[workspace]='-h --help'
     kinds[workspace:create:--project_dir]=directory
     options[workspace:create]='-h --help --project_dir --locked --offline --frozen'
     options[workspace:add]='-h --help --locked --offline --frozen'
-    options[workspace:use]='-h --help'
     options[workspace:list]='-h --help'
     options[workspace:status]='-h --help --json'
     options[workspace:sync]='-h --help --locked --offline --frozen'
@@ -72,15 +71,13 @@ _yae()
     kinds[profile:--perf]=value
     remainder[profile]=1
     options[profile]='-h --help -p --project --project_dir --locked --offline --frozen --build_dir --output --frequency --event --call-graph --perf --overwrite'
-    kinds[test:-p]=value
-    kinds[test:--project]=value
     kinds[test:--project_dir]=directory
     kinds[test:--build_dir]=directory
     kinds[test:-j]=value
     kinds[test:--jobs]=value
     kinds[test:-R]=value
     kinds[test:--tests-regex]=value
-    options[test]='-h --help -p --project --project_dir --workspace --locked --offline --frozen --build_dir -j --jobs -R --tests-regex'
+    options[test]='-h --help --project_dir --workspace --locked --offline --frozen --build_dir -j --jobs -R --tests-regex'
     kinds[list:-p]=value
     kinds[list:--project]=value
     kinds[list:--project_dir]=directory
@@ -96,11 +93,9 @@ _yae()
     kinds[tidy:--tool]=value
     remainder[tidy]=1
     options[tidy]='-h --help --repository_dir --project_dir --build_dir --all --tool'
-    kinds[cleanup:-p]=value
-    kinds[cleanup:--project]=value
     kinds[cleanup:--project_dir]=directory
     kinds[cleanup:--build_dir]=directory
-    options[cleanup]='-h --help -p --project --project_dir --build_dir'
+    options[cleanup]='-h --help --project_dir --build_dir'
     kinds[self-test:--yae-root]=directory
     options[self-test]='-h --help --yae-root'
     for ((i = 1; i < cword; i++)); do

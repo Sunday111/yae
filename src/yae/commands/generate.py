@@ -6,7 +6,8 @@ from yae.commands.base import Command
 from yae.commands.base import CommandContext
 from yae.commands.base import add_project_dir_argument
 from yae.commands.base import add_resolution_arguments
-from yae.commands.common import run_project_file_generation
+from yae.cmake_project import generate_project_root, generate_module_files
+from yae.workspace_build import build_settings, generate_workspace
 
 
 class GenerateCommand(Command):
@@ -18,8 +19,10 @@ class GenerateCommand(Command):
         add_resolution_arguments(parser)
 
     def run(self, context: CommandContext, args: argparse.Namespace) -> None:
-        project_dir = context.project_dir()
-        run_project_file_generation(
-            project_dir,
-            resolved_project=context.resolve_project(project_dir),
-        )
+        workspace = context.workspace()
+        build_settings(context.build_projects)
+        graph = context.workspace_graph
+        for project in context.build_projects:
+            generate_project_root(context.resolve_project(project))
+        generate_module_files(graph)
+        generate_workspace(workspace, graph)

@@ -9,7 +9,7 @@ from yae.commands.base import add_project_dir_argument
 from yae.commands.base import add_resolution_arguments
 from yae.commands.common import get_build_dir
 from yae.commands.common import run_cmake_configure
-from yae.workspace import Workspace, exclusive, publish_database
+from yae.workspace import exclusive, publish_database
 
 
 class ConfigureCommand(Command):
@@ -28,15 +28,12 @@ class ConfigureCommand(Command):
         if cmake_args and cmake_args[0] == "--":
             cmake_args = cmake_args[1:]
 
-        project = context.project_dir()
+        root = context.build_root
         run_cmake_configure(
-            project,
+            root,
             context.build_dir_override,
             cmake_args,
         )
         if args.command != "profile":
-            # A concurrent workspace use may have changed the active member during CMake.
-            with exclusive(project.parent):
-                workspace = Workspace.find(project.parent)
-                if workspace is not None and workspace.config.get("active_project") == project.name:
-                    publish_database(project, get_build_dir(project, context.build_dir_override))
+            with exclusive(root):
+                publish_database(root, get_build_dir(root, context.build_dir_override))

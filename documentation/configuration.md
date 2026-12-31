@@ -27,7 +27,7 @@ Committed project defaults, read by `configure`, `build`, `run`, and `profile`:
 
 | Key | Used by | Meaning |
 | --- | --- | --- |
-| `build_dir` | configure, build, run, profile, tidy | Build directory (relative paths resolve against the project). Overridable with `--build_dir`. |
+| `build_dir` | configure, build, run, profile, tidy | Build directory (relative paths resolve against the workspace root). Overridable with `--build_dir`. |
 | `generator` | configure | Optional CMake generator (`-G`); defaults to `Ninja`. |
 | `build_targets` | build | Default targets when `yae build` is given none. |
 | `run_target` | run, profile | Default executable for `yae run` and `yae profile`. |
@@ -74,6 +74,8 @@ YAE stores generated toolchain files under `$YAE_DATA_DIR/.yae/toolchains` and p
 CMake. Toolchain settings therefore do not affect committed generated `CMakeLists.txt` files. Adding, removing, or
 changing `yae-toolchain` requires a fresh build directory because CMake fixes its toolchain while initializing a build
 tree. An explicit `CMAKE_TOOLCHAIN_FILE` bypasses the shipped default and cannot be combined with `yae-toolchain`.
+If a member sets `CMAKE_TOOLCHAIN_FILE` in `cmake_definitions`, all members must specify the same
+file. Each relative path resolves from the directory of the member that declares it.
 
 ## `local-config.json`
 

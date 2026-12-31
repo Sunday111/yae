@@ -65,9 +65,8 @@ class ProfileCommand(RunCommand):
 
     def run(self, context: CommandContext, args: argparse.Namespace) -> None:
         self._normalize_target_and_app_arguments(args)
-        project_dir = context.project_dir()
-        run_target = self._resolve_run_target(project_dir, args)
-        build_dir = get_build_dir(project_dir, context.build_dir_override)
+        run_target = self._resolve_run_target(context, args)
+        build_dir = get_build_dir(context.build_root, context.build_dir_override)
         application = build_dir / yae_constants.RUNTIME_OUTPUT_SUBDIR / run_target
 
         application_command, environment = command_with_discrete_gpu([application.as_posix(), *args.app_args])

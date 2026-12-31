@@ -400,3 +400,47 @@ def test_configure_does_not_resolve_or_create_environment_directories(tmp_path: 
     assert isinstance(environment, dict)
     assert environment["SOME_CACHE_DIR"] == ".cache/example"
     assert not (project_dir / ".cache" / "example").exists()
+
+
+def test_workspace_settings_merge_paths_and_reject_mixed_toolchains(tmp_path: Path) -> None:
+    from yae.workspace_build import build_settings
+
+    first, second = tmp_path / "one", tmp_path / "two"
+    for project in (first, second):
+        write_project(project)
+    (first / "local-config.json").write_text('{"environment":{"ROOT":"${project_dir}"}}')
+    (second / "local-config.json").write_text('{"cmake_definitions":{"EXTRA":"ON"}}')
+    settings = build_settings([first, second])
+    assert settings["environment"] == {"ROOT": str(first)}
+    assert settings["cmake_definitions"] == {"CMAKE_BUILD_TYPE": "Release", "EXTRA": "ON"}
+    (first / "local-config.json").write_text('{"yae-toolchain":{"compiler":"gcc","linker":"ld"}}')
+    (second / "local-config.json").write_text('{"yae-toolchain":{"compiler":"clang","linker":"ld"}}')
+    with pytest.raises(ProjectError, match="Incompatible yae-toolchain in one and two"):
+        build_settings([first, second])
+
+
+def test_workspace_toolchain_paths_belong_to_each_member(tmp_path: Path) -> None:
+    from yae.workspace_build import build_settings
+
+    first, second = tmp_path / "one", tmp_path / "two"
+    for project in (first, second):
+        write_project(project)
+        (project / "local-config.json").write_text('{"cmake_definitions":{"CMAKE_TOOLCHAIN_FILE":"cmake/linux.cmake"}}')
+    with pytest.raises(ProjectError, match="Incompatible cmake_definitions.CMAKE_TOOLCHAIN_FILE"):
+        build_settings([first, second])
+    (second / "local-config.json").write_text('{"cmake_definitions":{"CMAKE_TOOLCHAIN_FILE":"../one/cmake/linux.cmake"}}')
+    settings = build_settings([first, second])
+    assert settings["cmake_definitions"]["CMAKE_TOOLCHAIN_FILE"] == str(first / "cmake/linux.cmake")
+    assert "yae-toolchain" not in settings
+
+
+def test_workspace_rejects_mixed_file_and_default_toolchains(tmp_path: Path) -> None:
+    from yae.workspace_build import build_settings
+
+    first, second = tmp_path / "one", tmp_path / "two"
+    write_project(first)
+    write_project(second)
+    (first / "local-config.json").write_text('{"cmake_definitions":{"CMAKE_TOOLCHAIN_FILE":"toolchain.cmake"}}')
+    for projects in ([first, second], [second, first]):
+        with pytest.raises(ProjectError, match="Incompatible yae-toolchain"):
+            build_settings(projects)

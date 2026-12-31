@@ -20,7 +20,7 @@ def project(tmp_path: Path) -> Path:
     project_dir = tmp_path / "project"
     project_dir.mkdir()
     (tmp_path / "yae_workspace.json").write_text(
-        json.dumps({"version": 1, "projects": ["project"], "active_project": "project", "overrides": {}})
+        json.dumps({"version": 1, "projects": ["project"], "overrides": {}})
     )
     (project_dir / "yae_project.json").write_text(
         json.dumps({"default_configuration": {"run_target": "app"}}),

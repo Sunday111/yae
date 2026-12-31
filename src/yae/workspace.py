@@ -13,6 +13,7 @@ from yae.errors import ProjectError
 from yae.settings import data_dir
 
 MARKER = "yae_workspace.json"
+RESERVED_NAMES = {"build", "deps", "state", "projects"}
 
 
 def read(path: Path) -> dict:
@@ -78,16 +79,9 @@ class Workspace:
         if not isinstance(names, list):
             raise ProjectError(f"Missing projects in {self.root / MARKER}")
         projects = [child(self.root, name) for name in names]
-        if len(set(projects)) != len(names) or {"deps", "state", "projects"}.intersection(names):
+        if len(set(projects)) != len(names) or RESERVED_NAMES.intersection(names):
             raise ProjectError("Invalid or duplicate workspace projects")
         return projects
-
-    @property
-    def active(self) -> Path:
-        for project in self.projects:
-            if self.config.get("active_project") == project.name:
-                return project
-        raise ProjectError(f"Set active_project in {self.root / MARKER} or run yae workspace use NAME")
 
     @property
     def state(self) -> Path:
@@ -110,8 +104,7 @@ def registered() -> Iterator[Workspace]:
             yield Workspace(root, read(root / MARKER))
 
 
-def publish_database(project_dir: Path, build_dir: Path) -> None:
-    root = project_dir.parent
+def publish_database(root: Path, build_dir: Path) -> None:
     link = root / "compile_commands.json"
     database = build_dir / link.name
     owner = root / ".yae/database"

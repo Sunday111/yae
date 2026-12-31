@@ -50,14 +50,14 @@ def write_project_with_local_support(project_dir: Path) -> None:
 
 def workspace(root: Path, *projects: str) -> None:
     write_json(root / "yae_workspace.json", {
-        "version": 1, "projects": list(projects), "active_project": projects[0], "overrides": {},
+        "version": 1, "projects": list(projects), "overrides": {},
     })
     for member in projects:
         write_project_with_local_support(root / member)
         write_json(root / member / "yae.lock.json", {"version": 1, "repositories": {}})
 
 
-def test_always_select_active_project_unless_overridden(tmp_path: Path, monkeypatch) -> None:
+def test_infer_member_from_directory_unless_overridden(tmp_path: Path, monkeypatch) -> None:
     workspace(tmp_path, "first", "second")
     second = tmp_path / "second"
     monkeypatch.chdir(second / "src")
@@ -65,7 +65,10 @@ def test_always_select_active_project_unless_overridden(tmp_path: Path, monkeypa
     monkeypatch.setenv("YAE_CLONED_REPOSITORIES_DIR", str(second))
     parser = create_parser(create_commands())
     context = CommandContext.from_args(parser.parse_args(["build"]))
-    assert context.project_dir() == tmp_path / "first"
+    assert context.project_dir() == second
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ProjectError, match="-p NAME"):
+        context_for().project_dir()
     for selector in ("-p", "--project"):
         args = parser.parse_args(["list", selector, "second", "--all"])
         assert CommandContext.from_args(args).project_dir() == second
@@ -83,7 +86,7 @@ def test_reject_unregistered_and_standalone_projects(tmp_path: Path, monkeypatch
     monkeypatch.chdir(tmp_path)
     (tmp_path / "first").rename(tmp_path / "moved")
     with pytest.raises(ProjectError, match="Missing workspace project"):
-        cli.log_path(context_for(), [BuildCommand()])
+        _ = context_for().build_projects
     assert not (tmp_path / "first").exists()
     with pytest.raises(ProjectError, match="Unknown workspace project"):
         CommandContext.from_args(argparse.Namespace(project="other")).project_dir()
@@ -108,21 +111,17 @@ def test_member_resolution_is_cached(tmp_path, monkeypatch, option, locked, offl
 
 
 @pytest.mark.parametrize("command", ["build", "test"])
-def test_all_members_use_separate_invocations(tmp_path, monkeypatch, command) -> None:
+def test_workspace_uses_one_invocation(tmp_path, monkeypatch, command) -> None:
     workspace(tmp_path, "first", "second")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("sys.argv", ["yae", command, "--workspace", "--frozen"])
     calls = []
     monkeypatch.setattr(cli, "configure_logging", lambda **kwargs: None)
     monkeypatch.setattr(cli, "run_commands", lambda plan, context, args: calls.append(
-        (context.project_dir(), context.locked, context.offline, [step.name for step in plan])
+        (context.build_root, context.locked, context.offline, [step.name for step in plan])
     ))
     cli.main()
-    assert calls == [
-        (tmp_path / name, True, True, ["generate", "configure", command]) for name in ("first", "second")
-    ]
-    with pytest.raises(ProjectError, match="--build_dir"):
-        CommandContext.from_args(argparse.Namespace(build_dir=tmp_path / "shared")).members()
+    assert calls == [(tmp_path, True, True, ["generate", "configure", command])]
 
 
 def test_cli_rejects_conflicting_selectors_and_legacy_clone_path() -> None:
@@ -133,20 +132,20 @@ def test_cli_rejects_conflicting_selectors_and_legacy_clone_path() -> None:
             parser.parse_args(["build", *flags])
 
 
-def test_publish_database_only_after_configuring_active_member(tmp_path, monkeypatch) -> None:
+def test_publish_shared_database_after_configuring_any_member(tmp_path, monkeypatch) -> None:
     workspace(tmp_path, "first", "second")
     calls = []
     monkeypatch.setattr("yae.commands.configure.run_cmake_configure", lambda *args: None)
     monkeypatch.setattr("yae.commands.configure.publish_database", lambda *args: calls.append(args))
     for command, member in [("configure", "second"), ("profile", "first"), ("build", "first")]:
         ConfigureCommand().run(context_for(tmp_path / member), argparse.Namespace(command=command))
-    assert calls == [(tmp_path / "first", tmp_path / "first" / "build")]
+    assert calls == [(tmp_path, tmp_path / "build")] * 2
 
 
 def test_cleanup_requires_matching_cmake_cache(tmp_path, monkeypatch) -> None:
     workspace(tmp_path, "app")
     project = tmp_path / "app"
-    build = project / "build"
+    build = tmp_path / "build"
     build.mkdir()
     cache = build / "CMakeCache.txt"
     calls = []
@@ -156,7 +155,7 @@ def test_cleanup_requires_matching_cmake_cache(tmp_path, monkeypatch) -> None:
     with pytest.raises(ProjectError):
         CleanupCommand().run(context, argparse.Namespace())
     assert not calls
-    cache.write_text(f"CMAKE_HOME_DIRECTORY:INTERNAL={project}\nCMAKE_CACHEFILE_DIR:INTERNAL={build}\n")
+    cache.write_text(f"CMAKE_HOME_DIRECTORY:INTERNAL={tmp_path / '.yae'}\nCMAKE_CACHEFILE_DIR:INTERNAL={build}\n")
     CleanupCommand().run(context, argparse.Namespace())
     assert calls == [["cmake", "--build", str(build), "--target", "clean"]]
 
@@ -187,7 +186,7 @@ def test_run_validation_builds_the_configured_run_target(tmp_path: Path) -> None
 
     assert args.run_target == "app"
     assert args.app_args == ["--example"]
-    assert BuildCommand()._get_targets(args, project_config["default_configuration"]) == ["app"]
+    assert BuildCommand()._get_targets(args, context_for(project_dir)) == ["app"]
 
     command._normalize_target_and_app_arguments(args)
     assert args.run_target == "app"
@@ -205,3 +204,38 @@ def test_find_executable_module_returns_none_for_unknown_name(tmp_path: Path) ->
     write_project_with_local_support(project_dir)
 
     assert resolve_project(project_dir).module_registry.find("does-not-exist") is None
+
+
+def test_build_collects_defaults_once_and_honours_selector(tmp_path, monkeypatch) -> None:
+    workspace(tmp_path, "first", "second")
+    monkeypatch.chdir(tmp_path)
+    for name in ("first", "second"):
+        write_json(tmp_path / name / "local-config.json", {"build_targets": [name, "shared"]})
+    parser = create_parser(create_commands())
+    for flags, expected in [
+        ([], ["first", "shared", "second"]),
+        (["-p", "second"], ["second", "shared"]),
+        (["custom"], ["custom"]),
+    ]:
+        args = parser.parse_args(["build", *flags])
+        assert BuildCommand()._get_targets(args, CommandContext.from_args(args)) == expected
+
+
+def test_workspace_use_is_retired() -> None:
+    with pytest.raises(SystemExit):
+        create_parser(create_commands()).parse_args(["workspace", "use", "first"])
+
+
+@pytest.mark.parametrize("command", ["test", "cleanup"])
+def test_workspace_commands_reject_member_selection(tmp_path, monkeypatch, command) -> None:
+    root = tmp_path / "ws"
+    workspace(root, "first", "second")
+    monkeypatch.chdir(tmp_path)
+    parser = create_parser(create_commands())
+    for flag in ("-p", "--project"):
+        with pytest.raises(SystemExit):
+            parser.parse_args([command, flag, "first"])
+    args = parser.parse_args([command, "--project_dir", str(root / "first")])
+    context = CommandContext.from_args(args)
+    assert context.build_root == root
+    assert context.build_projects == [root / "first", root / "second"]

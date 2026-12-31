@@ -15,12 +15,12 @@ work/
 │   ├── state.json
 │   ├── demo.json
 │   └── Tools.json
-├── compile_commands.json -> demo/build/compile_commands.json
+├── build/
+├── compile_commands.json -> build/compile_commands.json
 ├── demo/
 │   ├── yae_project.json
 │   ├── yae.lock.json
-│   ├── CMakeLists.txt
-│   └── build/
+│   └── CMakeLists.txt
 ├── Tools/
 │   ├── yae_project.json
 │   └── yae.lock.json
@@ -33,8 +33,8 @@ The [getting started guide](getting-started.md#open-a-project) covers cloning, r
 existing checkout and creating a separate Git worktree. Choose a separate workspace when you
 need two independent working copies of a dependency.
 
-The workspace file `yae_workspace.json` records membership and the active project. Projects must be
-direct children with distinct names. The names `deps`, `state` and `projects` are reserved.
+The workspace file `yae_workspace.json` records membership and dependency overrides. Projects must be
+direct children with distinct names. The names `build`, `deps`, `state` and `projects` are reserved.
 Workspace directories cannot be nested. Keep the shared [repository store](configuration.md#workspace-storage)
 outside the workspace.
 
@@ -42,7 +42,6 @@ outside the workspace.
 {
     "version": 1,
     "projects": ["demo", "Tools"],
-    "active_project": "demo",
     "overrides": {}
 }
 ```
@@ -59,14 +58,23 @@ a separate worktree. Use `yae workspace list` from anywhere to find registered w
 
 ```bash
 yae workspace add ./Tools
-yae workspace use Tools
+yae list -p Tools
 yae workspace status
 yae build -p demo
 ```
 
-The active project supplies the default build context throughout the workspace. Use `-p` to select
-a project for a single command. A target name selects a target within that project. This distinction
-matters when several applications can build the same library's examples.
+Each workspace has one CMake build tree. Run `yae build` for the combined default targets,
+or name targets from any member. Shared modules are built once. Each member retains its own
+manifest, lockfile and generated CMake files, so it can also be used in a workspace of its own.
+
+Members must agree on their generator, build directory, toolchain, C++ standard and global LTO
+policy. YAE merges CMake definitions, environment variables and build options by key. Conflicting
+values, duplicate module names from different sources and incompatible package roots are errors.
+Use a member's `local-config.json` for machine-specific settings or create separate workspaces
+when the projects require different settings.
+
+For commands that require a project, run from that member’s directory or specify `-p NAME`.
+YAE selects the sole member automatically in a single-project workspace.
 
 Use `yae workspace sync` to bring the workspace checkouts into line with the requested revisions.
 Inspect local work with `yae workspace status` before changing revisions. Dependency worktrees
@@ -148,23 +156,16 @@ requirements.
 ## Editor setup
 
 Open the **workspace directory** so the project and the sources under `deps/` are visible to
-the same editor. From its root, select and configure the project whose compiler flags you need.
+the same editor. Configure the workspace from its root.
 
 ```bash
-yae workspace use demo
 yae configure
 readlink compile_commands.json
 ```
 
-YAE maintains a relative `compile_commands.json` symlink at the workspace root pointing to the
-active project's compilation database. With the default build directory the target is
-`demo/build/compile_commands.json`. Keep `CMAKE_EXPORT_COMPILE_COMMANDS` enabled. If the target
-is missing, configure that project first.
-
-A shared header may be compiled with different flags by different applications. Switch with
-`yae workspace use Tools`, configure that project and reload the language server if it still
-shows diagnostics from the previous context. For clients that require an explicit compilation
-database directory, select the workspace root.
+YAE links `compile_commands.json` at the workspace root to `build/compile_commands.json` by
+default. This database covers every member.
+Keep `CMAKE_EXPORT_COMPILE_COMMANDS` enabled and point your language server at the workspace root.
 
 ## Inspect the graph
 
@@ -178,7 +179,6 @@ For editor integrations select the project and request versioned JSON.
 yae metadata -p demo --format-version 1
 ```
 
-The `project` field names the selected project. `projects` and `active_project` describe workspace
-membership and the current editor context. `modules` gives each module’s path, kind, origin and
+The `project` field names the selected project. `projects` lists all workspace members. `modules` gives each module’s path, kind, origin and
 dependencies. `repositories` contains the project’s pins. Compare them with `checkouts` and
 `overrides` to see what is actually in use.

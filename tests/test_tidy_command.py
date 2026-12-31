@@ -179,7 +179,7 @@ def test_tidy_uses_workspace_database_for_dependency(tmp_path: Path, monkeypatch
     (tmp_path / "app").mkdir()
     (tmp_path / "app" / "yae_project.json").write_text('{"name":"app"}')
     (tmp_path / "yae_workspace.json").write_text(
-        '{"version":1,"projects":["app"],"active_project":"app","overrides":{}}'
+        '{"version":1,"projects":["app"],"overrides":{}}'
     )
     _write_compilation_database(tmp_path)
     command, cwd = _run_tidy(monkeypatch, repository, check_all=True)

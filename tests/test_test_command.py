@@ -13,7 +13,7 @@ def _project(tmp_path: Path, build_dir: str = "build") -> Path:
     project_dir = tmp_path / "proj"
     project_dir.mkdir()
     (tmp_path / "yae_workspace.json").write_text(
-        json.dumps({"version": 1, "projects": ["proj"], "active_project": "proj", "overrides": {}})
+        json.dumps({"version": 1, "projects": ["proj"], "overrides": {}})
     )
     (project_dir / "yae_project.json").write_text(
         json.dumps({"name": "TestProject", "default_configuration": {"build_dir": build_dir}}),
@@ -38,7 +38,7 @@ def _run(monkeypatch, project_dir: Path, *, jobs: int = 4, tests_regex: str | No
 
 def test_test_builds_whole_project_then_runs_ctest(tmp_path: Path, monkeypatch) -> None:
     project_dir = _project(tmp_path)
-    build_dir = (project_dir / "build").as_posix()
+    build_dir = (tmp_path / "build").as_posix()
 
     calls = _run(monkeypatch, project_dir, jobs=8)
 
@@ -50,7 +50,7 @@ def test_test_builds_whole_project_then_runs_ctest(tmp_path: Path, monkeypatch) 
 
 def test_test_forwards_regex_filter(tmp_path: Path, monkeypatch) -> None:
     project_dir = _project(tmp_path)
-    build_dir = (project_dir / "build").as_posix()
+    build_dir = (tmp_path / "build").as_posix()
 
     calls = _run(monkeypatch, project_dir, jobs=4, tests_regex=".*1464.*")
 
@@ -59,7 +59,7 @@ def test_test_forwards_regex_filter(tmp_path: Path, monkeypatch) -> None:
 
 def test_test_honors_configured_build_dir(tmp_path: Path, monkeypatch) -> None:
     project_dir = _project(tmp_path, build_dir="out/debug")
-    build_dir = (project_dir / "out/debug").as_posix()
+    build_dir = (tmp_path / "out/debug").as_posix()
 
     calls = _run(monkeypatch, project_dir, jobs=2)
 
