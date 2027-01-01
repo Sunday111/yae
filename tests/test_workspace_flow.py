@@ -211,16 +211,16 @@ def test_workspace_skills_follow_member_worktrees(tmp_path: Path, repo: Path) ->
         linked = links / name / name / "SKILL.md"
         assert linked.resolve() == skill / "SKILL.md"
         assert (linked.resolve().parent / "../../../example.md").read_text() == name
-    guide = root / "AGENTS.md"
-    assert "project" in guide.read_text()
+        assert not (root / "AGENTS.md").exists()
     (root / "one/.agents").rename(root / "one/disabled")
     yae(root, "workspace", "sync")
     assert not (links / "one").is_symlink()
+    assert not (root / "AGENTS.md").exists()
     assert (links / "two").is_dir()
     yae(root, "workspace", "remove", ".")
-    assert guide.exists()
+    assert (links / "two").is_symlink()
     yae(root, "workspace", "remove", ".", "--apply")
-    assert not guide.exists()
+    assert not (root / "AGENTS.md").exists()
     assert not (links / "two").is_symlink()
     assert (root / "two/.agents/skills/two/SKILL.md").exists()
 

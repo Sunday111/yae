@@ -3,32 +3,8 @@ from pathlib import Path
 from yae.workspace import Workspace, child, read, write
 
 
-GUIDANCE = """# Workspace skills
-
-Each YAE link at `.agents/skills/<project>` points into a member worktree.
-Resolve the real path of the selected `SKILL.md` before following relative
-links. Read the owning project's `AGENTS.md` if present. Unless the skill
-says otherwise, run its setup and commands from that project's root, in
-the same shell. For example, use `cd <project>` from the workspace root.
-"""
-
-
 def _target(name: str) -> Path:
     return Path("../..") / name / ".agents/skills"
-
-
-def _sync_guide(guide: Path, needed: bool, generated: bool) -> bool:
-    if guide.is_symlink():
-        return False
-    if guide.exists():
-        if not generated or not guide.is_file() or guide.read_bytes() != GUIDANCE.encode():
-            return False
-        if not needed:
-            guide.unlink()
-    elif needed:
-        with guide.open("x") as file:
-            file.write(GUIDANCE)
-    return needed
 
 
 def sync_skills(ws: Workspace, *, remove: bool = False) -> None:
@@ -70,5 +46,4 @@ def sync_skills(ws: Workspace, *, remove: bool = False) -> None:
         else:
             owned.add(project.name)
 
-    generated = _sync_guide(ws.root / "AGENTS.md", bool(owned), previous.get("guide", False))
-    write(state, {"links": sorted(owned), "guide": generated})
+    write(state, {"links": sorted(owned)})

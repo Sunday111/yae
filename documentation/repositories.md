@@ -58,15 +58,10 @@ Dependencies are excluded. Creation, cloning and adding projects refresh the
 links. Run `yae workspace sync` in existing workspaces or after changing
 branches, then restart the agent to refresh its skill list.
 
-When YAE creates links it also provides a workspace `AGENTS.md` if none exists.
-If you maintain your own instructions, tell agents to follow links relative to
-the real `SKILL.md`, read the owning project's instructions and run examples
-from its root. Use distinct skill names across projects. Directory names do
-not change the names declared by skills.
-
-YAE leaves existing paths alone and skips symlinked workspace skill directories.
-Workspace removal cleans up matching managed links and unchanged generated
-instructions. It leaves local instructions and replacement links in place.
+Use distinct skill names across projects. Directory names do not change the
+names declared by skills. YAE leaves existing paths alone and skips symlinked
+workspace skill directories. Workspace removal deletes only matching managed
+skill links.
 
 ## Work with several projects
 
