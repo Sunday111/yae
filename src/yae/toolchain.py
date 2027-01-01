@@ -72,18 +72,17 @@ def generate_toolchain_file(configuration: object, storage_dir: Path) -> Path:
     if toolchain.compiler.startswith("clang"):
         lines.append(f'set(CMAKE_CUDA_COMPILER "{_cmake_path(cxx_compiler)}")')
     lines.append(f'set(CMAKE_LINKER_TYPE "{LINKER_TYPES[toolchain.linker]}" CACHE STRING "YAE linker type")')
+    runtime_script = ""
     if toolchain.cpplib == "llvm-static":
         libcxx = _find_compiler_library(cxx_compiler, "libc++.a")
         libcxxabi = _find_compiler_library(cxx_compiler, "libc++abi.a")
+        # Keep both archives at the driver’s normal -lc++ position after transitive inputs.
+        runtime_script = f'GROUP ( "{libcxx}" "{libcxxabi}" )\n'
         lines.extend(
             [
                 'set(CMAKE_CXX_FLAGS_INIT "-stdlib=libc++")',
                 'set(CMAKE_CUDA_FLAGS_INIT "-stdlib=libc++")',
-                'set(CMAKE_EXE_LINKER_FLAGS_INIT "-nostdlib++")',
-                'set(CMAKE_SHARED_LINKER_FLAGS_INIT "-nostdlib++")',
-                'set(CMAKE_MODULE_LINKER_FLAGS_INIT "-nostdlib++")',
-                f'set(CMAKE_CXX_STANDARD_LIBRARIES_INIT "{_cmake_path(libcxx)} {_cmake_path(libcxxabi)}")',
-                f'set(CMAKE_CUDA_STANDARD_LIBRARIES_INIT "{_cmake_path(libcxx)} {_cmake_path(libcxxabi)}")',
+                'cmake_path(REMOVE_EXTENSION CMAKE_CURRENT_LIST_FILE OUTPUT_VARIABLE runtime_dir)',
             ]
         )
     elif toolchain.cpplib == "gcc-static":
@@ -92,18 +91,25 @@ def generate_toolchain_file(configuration: object, storage_dir: Path) -> Path:
             [
                 'set(CMAKE_CXX_FLAGS_INIT "-stdlib=libstdc++")',
                 'set(CMAKE_CUDA_FLAGS_INIT "-stdlib=libstdc++")',
-                'set(CMAKE_EXE_LINKER_FLAGS_INIT "-static-libstdc++")',
-                'set(CMAKE_SHARED_LINKER_FLAGS_INIT "-static-libstdc++")',
-                'set(CMAKE_MODULE_LINKER_FLAGS_INIT "-static-libstdc++")',
             ]
         )
 
-    fingerprint = sha256("\n".join(lines).encode()).hexdigest()[:16]
+    if toolchain.cpplib:
+        use_static = "$<AND:$<LINK_LANGUAGE:CXX,CUDA>,$<NOT:$<BOOL:$<TARGET_PROPERTY:YAE_SHARED_CPP_RUNTIME>>>>"
+        lines.append(f'add_link_options("$<{use_static}:-static-libstdc++>")')
+        if runtime_script:
+            lines.append(f'add_link_options("$<{use_static}:-L${{runtime_dir}}>")')
+    fingerprint = sha256(("\n".join(lines) + runtime_script).encode()).hexdigest()[:16]
     lines.append(f'set(YAE_TOOLCHAIN_ID "{fingerprint}" CACHE INTERNAL "YAE toolchain identity")')
     contents = "\n".join(lines) + "\n"
     toolchains_dir = storage_dir / ".yae" / "toolchains"
     toolchains_dir.mkdir(parents=True, exist_ok=True)
     path = toolchains_dir / f"{fingerprint}.cmake"
+    if runtime_script:
+        config = toolchains_dir / fingerprint / "libc++.a"
+        config.parent.mkdir(exist_ok=True)
+        if not config.exists() or config.read_text() != runtime_script:
+            config.write_text(runtime_script)
     if not path.exists() or path.read_text(encoding="utf-8") != contents:
         path.write_text(contents, encoding="utf-8")
     return path

@@ -96,7 +96,7 @@ are workspace-wide names. Each compiles the common sources independently.
 Ninja detects added, renamed and removed sources. Content is staged once per
 manifest when either target builds. Disabling one target leaves the other available.
 
-Use `Library` or `Executable` for each entry. Target settings override common
+Use `Library`, `SharedLibrary` or `Executable` for each entry. Target settings override common
 `BuildOption`, `EnableLTO`, `EnableTesting` and `CompressDebugInfo` values.
 Dependencies append to each visibility group, with duplicates removed. A dependency
 cannot be both public and private. Keep directory settings, content and hooks
@@ -125,9 +125,44 @@ until the root project has declared every target.
 | `ModuleType` | Meaning |
 | --- | --- |
 | `Library` | A static library (or an `INTERFACE` library if it has no `.cpp` sources). |
+| `SharedLibrary` | A shared binary. A hook can add its only translation unit. |
 | `Executable` | An executable target. |
 | `GitClone` | An external CMake dependency fetched from Git and added via `add_subdirectory`. |
 | `Binary` | A prebuilt package selected by host platform. Each `Artifacts` entry supplies a `Url` and `Sha256`. |
+
+### Shared libraries
+
+Use the manifest target name for a shared library. Omit `TargetName`.
+Declare a shared library on its own or build two variants from one manifest.
+For example, use this in `counter.module.json`.
+
+```json
+{
+    "Targets": {
+        "counter": {"ModuleType": "Library"},
+        "counter_shared": {"ModuleType": "SharedLibrary", "CppRuntime": "Shared"}
+    }
+}
+```
+
+Link the selected target through ordinary public or private dependencies.
+CMake generates an export header for each shared target during configuration.
+Symbols and inline functions have hidden visibility by default. Mark public declarations explicitly.
+
+```cpp
+#include <counter_shared/export.hpp>
+COUNTER_SHARED_API int next_value();
+```
+
+The macro uses the upper-case target name with punctuation replaced by underscores.
+CMake supplies the producer definition privately. Static siblings publish
+`COUNTER_SHARED_STATIC` to make the annotation empty, even with the shared target disabled.
+Building the static consumer alone does not build the shared variant.
+
+Enabled shared libraries turn on position-independent compilation and relative
+build-tree runtime paths. On Linux, keep `build/bin` and `build/lib` together when relocating.
+Set `"CppRuntime": "Shared"` on the executable and shared libraries when the workspace selects a static runtime. This keeps the
+same standard library family. Other executables follow the toolchain default.
 
 ### Common fields
 

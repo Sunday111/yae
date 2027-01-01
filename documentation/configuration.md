@@ -63,7 +63,10 @@ units.
 
 `cpplib` accepts `llvm-static` for static libc++ and libc++abi, or `gcc-static` for static libstdc++. When omitted,
 the compiler's default C++ standard library is used; GCC therefore uses dynamically linked libstdc++ by default.
-The selection applies to both C++ and Clang CUDA compilation. Static standard-library overrides require Clang. When
+The static runtime selection applies to executables and shared libraries unless they request
+[`CppRuntime: Shared`](project-model.md#shared-libraries).
+After changing toolchain settings, configure a fresh build directory.
+The standard library family applies to both C++ and Clang CUDA compilation. Static standard-library overrides require Clang. When
 `yae-toolchain` is omitted, YAE uses its shipped
 `default_toolchain.json`, which selects GCC, dynamic libstdc++, and GNU `ld`.
 
