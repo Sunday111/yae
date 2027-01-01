@@ -100,7 +100,7 @@ class ModuleRegistry:
         if module.module_type == ModuleType.GITCLONE:
             return True
         module_file_path = self.__lookup[module.name].module_file_path
-        expected_file_name = f"{module.name}{yae_constants.MODULE_EXT}"
+        expected_file_name = f"{module.manifest_name}{yae_constants.MODULE_EXT}"
         if module_file_path.name != expected_file_name:
             logger.error(
                 'Wrong module file name for "%s" module: "%s" (expected "%s")',
@@ -123,23 +123,21 @@ class ModuleRegistry:
 
         return all_ok
 
-    def topological_sort(self, targets: list[str] | None = None) -> list[str]:
-        """Returns list of modules names sorted topologically.
-        All modules in this list come before it's dependencies
-        """
+    def topological_sort(self, targets: list[str] | None = None, *, directories: bool = False) -> list[str]:
+        """Visit dependencies first, grouping sibling targets for CMake directory emission."""
 
         visited: set[str] = set()
         result_stack: list[str] = []
 
         def dfs(node: str):
-            visited.add(node)
-
-            for neighbor in self.__lookup[node].all_dependencies:
-                if neighbor not in visited:
-                    dfs(neighbor)
-
-            # After visiting all neighbors, add the node to the result stack
-            result_stack.append(node)
+            module = self.__lookup[node]
+            group = module.variants if directories else [module]
+            visited.update(target.name for target in group)
+            for target in group:
+                for neighbor in target.all_dependencies:
+                    if neighbor not in visited:
+                        dfs(neighbor)
+            result_stack.append(module.manifest_name if directories else node)
 
         if targets is None:
             targets = list(self.__lookup.keys())
@@ -148,5 +146,4 @@ class ModuleRegistry:
             if node not in visited:
                 dfs(node)
 
-        # Reverse the result stack to get the topological ordering
         return result_stack

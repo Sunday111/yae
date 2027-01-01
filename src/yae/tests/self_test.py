@@ -94,6 +94,25 @@ def run_self_test(yae_root: Path) -> None:
         if (project / LOCK).read_bytes() != lock:
             raise RuntimeError("A locked command changed the lockfile")
 
+        manifest = project / "src/self_test_lib/self_test_lib.module.json"
+        data = json.loads(manifest.read_text())
+        kind = data.pop("ModuleType")
+        data["Targets"] = {
+            "self_test_lib": {"ModuleType": kind, "BuildOption": "PRIMARY"},
+            "alternate": {"ModuleType": kind},
+        }
+        manifest.write_text(json.dumps(data))
+        content_file.unlink()
+        yae("configure", "--frozen", "--", "-DPRIMARY=OFF")
+        yae("build", "--frozen", "alternate")
+        if content_file.read_text().strip() != "content edited":
+            raise RuntimeError("The alternate target did not stage the shared content")
+        info = json.loads(yae("metadata", "--frozen"))["modules"]
+        if info["alternate"]["manifest"] != str(manifest) or "alternate" not in yae("list", "--plain", "--details"):
+            raise RuntimeError("Missing alternate target metadata")
+        yae("configure", "--frozen", "--", "-DPRIMARY=ON")
+        yae("build", "--frozen", "self_test_app", "alternate")
+
         # A second independent project shares support and the same build tree.
         second = workspace / "second"
         source = second / "src/second_app/code/private"

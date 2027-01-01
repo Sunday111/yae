@@ -70,6 +70,56 @@ A module is a library, executable, or git-cloned dependency. The file name (minu
 }
 ```
 
+### Multiple targets from the same sources
+
+A local manifest can use `Targets` instead of a top-level `ModuleType`. One target must
+match the manifest stem. For example, `world.module.json` can define two libraries.
+
+```json
+{
+    "Dependencies": {"Public": ["math"]},
+    "CopyDirectoriesAfterBuild": ["content"],
+    "ExtraCMakeFiles": ["variants"],
+    "Targets": {
+        "world": {"ModuleType": "Library"},
+        "world_debug": {
+            "ModuleType": "Library",
+            "BuildOption": "WITH_DEBUG_WORLD",
+            "Dependencies": {"Private": ["diagnostics"]}
+        }
+    }
+}
+```
+
+Build either target by name or both with `yae build world world_debug`. Targets
+are workspace-wide names. Each compiles the common sources independently.
+Ninja detects added, renamed and removed sources. Content is staged once per
+manifest when either target builds. Disabling one target leaves the other available.
+
+Use `Library` or `Executable` for each entry. Target settings override common
+`BuildOption`, `EnableLTO`, `EnableTesting` and `CompressDebugInfo` values.
+Dependencies append to each visibility group, with duplicates removed. A dependency
+cannot be both public and private. Keep directory settings, content and hooks
+at the top level. GitClone and Binary use single-target manifests.
+
+The common hook runs once after the enabled targets are declared. For example,
+`variants.cmake` can customise one target.
+
+```cmake
+if(TARGET world_debug)
+    target_compile_definitions(world_debug PRIVATE WORLD_DEBUG)
+    file(CONFIGURE OUTPUT wrapper.cpp CONTENT "int debug_level() { return 1; }")
+    target_sources(world_debug PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/wrapper.cpp")
+endif()
+```
+
+Use `yae list --details` or `yae metadata --format-version 1` to inspect manifest
+paths and merged dependencies. Hooks can read the `SOURCE_DIR`, `YAE_MANIFEST`,
+`YAE_PUBLIC_DEPENDENCIES` and `YAE_PRIVATE_DEPENDENCIES` properties on these targets.
+Dependency properties omit targets disabled by build options. If dependencies
+between directories run in both directions, defer cross-directory inspection
+until the root project has declared every target.
+
 ### Module types
 
 | `ModuleType` | Meaning |

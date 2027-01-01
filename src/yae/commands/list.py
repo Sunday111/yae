@@ -27,6 +27,7 @@ class ListCommand(Command):
         add_project_dir_argument(parser)
         add_resolution_arguments(parser)
 
+        parser.add_argument("--details", action="store_true", help="Show manifests and effective dependencies")
         filters = parser.add_mutually_exclusive_group()
         filters.add_argument("-e", "--executables", action="store_true", help="List executable modules only")
         filters.add_argument("-l", "--libraries", action="store_true", help="List library modules only")
@@ -50,18 +51,28 @@ class ListCommand(Command):
         for name in modules.topological_sort():
             module = modules.find(name)
             if module is not None and self._should_show_module(module, resolved.module_origins[name], args):
-                rows.append((str(name), _MODULE_TYPE_ABBREVIATIONS[module.module_type]))
+                row = (str(name), _MODULE_TYPE_ABBREVIATIONS[module.module_type])
+                if args.details:
+                    row += (
+                        str(module.module_file_path),
+                        ", ".join(module.public_dependencies),
+                        ", ".join(module.private_dependencies),
+                    )
+                rows.append(row)
         rows.sort()
 
         if args.plain:
             print(f"Project: {project}")
-            for name, module_type in rows:
-                print(f"{name:30} {module_type}")
+            for name, module_type, *details in rows:
+                print(f"{name:30} {module_type}", *details)
             return
 
         table = Table(title=f"YAE Modules / {project.name}")
         table.add_column("Name", style="green")
         table.add_column("Type", style="magenta")
+        if args.details:
+            for column in ("Manifest", "Public", "Private"):
+                table.add_column(column)
         for row in rows:
             table.add_row(*row)
         Console().print(table)

@@ -34,6 +34,6 @@ def generate_module_files(project: ResolvedProject) -> None:
         # or an unpacked SDK's config package), so yae generates none for them.
         if module.module_type in (ModuleType.GITCLONE, ModuleType.BINARY):
             continue
-        if not module.generate_cmake_file:
+        if not module.generate_cmake_file or module.name != module.manifest_name:
             continue
         emit_module_cmake_file(module, module_registry)

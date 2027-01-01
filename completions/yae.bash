@@ -81,7 +81,7 @@ _yae()
     kinds[list:-p]=value
     kinds[list:--project]=value
     kinds[list:--project_dir]=directory
-    options[list]='-h --help -p --project --project_dir --locked --offline --frozen -e --executables -l --libraries --local --support --external --all --plain'
+    options[list]='-h --help -p --project --project_dir --locked --offline --frozen --details -e --executables -l --libraries --local --support --external --all --plain'
     options[git-status]='-h --help --all'
     kinds[format:--repository_dir]=directory
     kinds[format:--project_dir]=directory

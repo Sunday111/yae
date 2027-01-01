@@ -72,14 +72,12 @@ def _emit_contents(
     gen.line()
 
     added_subdirs: set[str] = set()
-    for module_name in module_registry.topological_sort():
+    for module_name in module_registry.topological_sort(directories=True):
         module = module_registry.find(module_name)
-        if module is None:
-            continue
-
-        with gen.if_enabled(module.build_option) as block:
+        assert module is not None
+        with gen.if_enabled(module.directory_option) as block:
             _emit_module(block, module, path_resolver, added_subdirs)
-        if module.build_option:
+        if module.directory_option:
             gen.line()
 
     _emit_staging_target_dependencies(gen, module_registry)
@@ -131,7 +129,7 @@ def _emit_module(
         or not module.should_add_subdirectory
     ):
         for extra_cmake in module.extra_cmake_files:
-            module_root = path_resolver.source_path(module.root_dir, module.build_option)
+            module_root = path_resolver.source_path(module.root_dir, module.directory_option)
             gen.include(f"{module_root}/{extra_cmake}.cmake")
 
 
@@ -152,6 +150,7 @@ def _emit_binary_dependency(gen: CMakeGenerator, module: Module, path_resolver: 
 def _project_has_cuda(module_registry: ModuleRegistry) -> bool:
     return any(
         (module := module_registry.find(module_name)) is not None
+        and module.name == module.manifest_name
         and any(path.suffix in CUDA_SUFFIXES for path in module.source_files)
         for module_name in module_registry.topological_sort()
     )
@@ -166,16 +165,16 @@ def _emit_staging_reconciliation(
         module = module_registry.find(module_name)
         if module is None or module.module_type in (ModuleType.GITCLONE, ModuleType.BINARY):
             continue
-        if not module.generate_cmake_file:
+        if not module.generate_cmake_file or module.name != module.manifest_name:
             continue
-        module_source_path = path_resolver.source_path(module.root_dir, module.build_option)
+        module_source_path = path_resolver.source_path(module.root_dir, module.directory_option)
         for destination, copy_dirs in copy_directories_by_destination(module).items():
             sources = [
                 f"{module_source_path}/{copy_dir.relative_to(module.root_dir).as_posix()}"
                 for copy_dir in copy_dirs
             ]
             active_owners.append(
-                (staging_manifest_relative_path(module, destination).as_posix(), sources, module.build_option)
+                (staging_manifest_relative_path(module, destination).as_posix(), sources, module.directory_option)
             )
 
     active_owners.sort(key=lambda owner: owner[0])

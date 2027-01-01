@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Iterable, Generator
 from dataclasses import dataclass
 import enum
+import json as json_parser
 import re
 from pathlib import Path
 
@@ -46,16 +47,76 @@ class ModuleType(enum.Enum):
 
 
 class Module:
-    """Represents .module.json file"""
+    """One build target and the source manifest that owns it."""
 
-    def __init__(self, file_path: Path):
+    @classmethod
+    def from_manifest(cls, path: Path) -> list[Module]:
+        def unique(items: list[tuple[str, object]]) -> dict:
+            result = {}
+            for key, value in items:
+                if key in result:
+                    raise ModuleGraphError(f"{path}: duplicate key {key!r}")
+                result[key] = value
+            return result
+
+        data = json_parser.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+        if not isinstance(data, dict):
+            raise ModuleGraphError(f"{path}: expected a module object")
+        if "Targets" not in data:
+            return [cls(path, data)]
+
+        targets = data.pop("Targets")
+        stem = path.name.removesuffix(yae_constants.MODULE_EXT)
+        if not isinstance(targets, dict) or stem not in targets:
+            raise ModuleGraphError(f"{path}: Targets must contain {stem!r}")
+        settings = {"Dependencies", "EnableLTO", "CompressDebugInfo", "EnableTesting", "BuildOption"}
+        common = settings | {"ExtraCMakeFiles", "CopyDirectoriesAfterBuild", "CMakeOptions"}
+        if unknown := data.keys() - common:
+            raise ModuleGraphError(f"{path}: invalid fields with Targets: {sorted(unknown)}")
+
+        modules = []
+        for name, target in targets.items():
+            if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", name):
+                raise ModuleGraphError(f"{path}: invalid target name {name!r}")
+            if not isinstance(target, dict) or target.get("ModuleType") not in ("Library", "Executable"):
+                raise ModuleGraphError(f"{path}: {name} must be a Library or Executable")
+            if unknown := target.keys() - settings - {"ModuleType"}:
+                raise ModuleGraphError(f"{path}: invalid fields for {name}: {sorted(unknown)}")
+            deps = {"Public": [], "Private": []}
+            for config in (data, target):
+                groups = config.get("Dependencies", {})
+                if not isinstance(groups, dict) or groups.keys() - deps.keys():
+                    raise ModuleGraphError(f"{path}: invalid Dependencies for {name}")
+                for scope, entries in groups.items():
+                    if not isinstance(entries, list) or not all(isinstance(x, str) for x in entries):
+                        raise ModuleGraphError(f"{path}: invalid {scope} dependencies for {name}")
+                    deps[scope] = list(dict.fromkeys(deps[scope] + entries))
+            if conflicts := set(deps["Public"]).intersection(deps["Private"]):
+                raise ModuleGraphError(f"{path}: conflicting visibility for {name}: {sorted(conflicts)}")
+            modules.append(cls(path, {**data, **target, "Dependencies": deps}, name))
+
+        for module in modules:
+            module.variants = modules
+        return modules
+
+    @property
+    def directory_option(self) -> str | None:
+        options = {m.build_option for m in self.variants}
+        return None if None in options else " OR ".join(sorted(option for option in options if option is not None))
+
+    def __init__(self, file_path: Path, data: dict | None = None, target: str | None = None):
         self.__module_file_path = file_path
         self.__module_root_dir = self.__module_file_path.parent.resolve()
-        self.__module_name = file_path.stem.replace(".module", "")
+        self.manifest_name = file_path.name.removesuffix(yae_constants.MODULE_EXT)
+        self.__module_name = target or self.manifest_name
+        self.multi_target = target is not None
+        self.variants: list[Module] = [self]
         self.__private_modules: list[str] = list()
         self.__public_modules: list[str] = list()
         self.__module_type = ModuleType.LIBRARY
-        json: dict = json_utils.read_json_file(file_path)
+        json = data if data is not None else json_utils.read_json_file(file_path)
+        if "Targets" in json:
+            raise ModuleGraphError(f"{file_path}: use Module.from_manifest to read multiple targets")
         self.build_option = build_option_name(json["BuildOption"]) if "BuildOption" in json else None
         self.__read_module_type(json)
         self.__read_dependencies(json)
@@ -89,8 +150,8 @@ class Module:
         key_public = "Public"
         key_private = "Private"
         dependencies: dict = file_data.get(key_dependencies, {})
-        self.__private_modules = dependencies.get(key_private, dict())
-        self.__public_modules = dependencies.get(key_public, dict())
+        self.__private_modules = dependencies.get(key_private, [])
+        self.__public_modules = dependencies.get(key_public, [])
 
     def __read_module_type(self, file_data: dict):
         key_module_type = "ModuleType"
@@ -270,7 +331,8 @@ class Module:
 
     @classmethod
     def glob_in(cls, root: Path) -> Generator[Module, None, None]:
-        yield from (Module(x) for x in cls.glob_files_in(root))
+        for path in cls.glob_files_in(root):
+            yield from cls.from_manifest(path)
 
     @classmethod
     def sorted_glob_in(cls, root: Path) -> list[Module]:

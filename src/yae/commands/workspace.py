@@ -246,7 +246,10 @@ class Metadata(Command):
                 path = (result.context.checkout_paths.get(module.local_path)
                         if module.module_type == ModuleType.GITCLONE else module.root_dir)
                 modules[key] = dict(path=str(path) if path else None, dependencies=list(module.all_dependencies),
-                                    kind=module.module_type.name, origin=result.module_origins[key].value)
+                                    kind=module.module_type.name, origin=result.module_origins[key].value,
+                                    manifest=str(module.module_file_path),
+                                    public_dependencies=list(module.public_dependencies),
+                                    private_dependencies=list(module.private_dependencies))
         if args.command == "tree":
             if args.invert:
                 if args.invert not in modules:
