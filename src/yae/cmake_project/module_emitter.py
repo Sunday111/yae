@@ -94,12 +94,10 @@ def _emit_hooks(gen: CMakeGenerator, module: Module) -> None:
     if module.multi_target:
         for variant in module.variants:
             with gen.if_enabled(variant.build_option) as block:
-                for key, value in (
-                    ("MANIFEST", f"${{CMAKE_CURRENT_SOURCE_DIR}}/{module.module_file_path.name}"),
-                    ("PUBLIC_DEPENDENCIES", ";".join(variant.public_dependencies)),
-                    ("PRIVATE_DEPENDENCIES", ";".join(variant.private_dependencies)),
-                ):
-                    block.line(f'set_property(TARGET {variant.name} PROPERTY YAE_{key} "{value}")')
+                block.line(
+                    f'set_property(TARGET {variant.name} PROPERTY YAE_MANIFEST '
+                    f'"${{CMAKE_CURRENT_SOURCE_DIR}}/{module.module_file_path.name}")'
+                )
     for extra_cmake in module.extra_cmake_files:
         gen.include(f"${{CMAKE_CURRENT_SOURCE_DIR}}/{extra_cmake}.cmake")
 
@@ -135,8 +133,8 @@ def _emit_target(gen: CMakeGenerator, module: Module, module_registry: ModuleReg
     }
     for option in sorted(options):
         gen.option(option, True)
-    _emit_links(gen, module.name, public_access, module.public_dependencies, module_registry)
-    _emit_links(gen, module.name, private_access, module.private_dependencies, module_registry)
+    _emit_links(gen, module, public_access, "PUBLIC", module.public_dependencies, module_registry)
+    _emit_links(gen, module, private_access, "PRIVATE", module.private_dependencies, module_registry)
     gen.target_include_directories(module.name, public_access, [Path("code/public")])
     gen.target_include_directories(module.name, private_access, [Path("code/private")])
 
@@ -158,7 +156,7 @@ def _emit_target(gen: CMakeGenerator, module: Module, module_registry: ModuleReg
 
 
 def _emit_links(
-    gen: CMakeGenerator, target: str, access: str, dependencies: Iterable[str], registry: ModuleRegistry
+    gen: CMakeGenerator, target: Module, access: str, scope: str, dependencies: Iterable[str], registry: ModuleRegistry
 ) -> None:
     def resolve(name: str) -> Module:
         module = registry.find(name)
@@ -166,7 +164,14 @@ def _emit_links(
             raise ModuleGraphError(f"Unknown module dependency {name}")
         return module
 
+    prop = f"YAE_{scope}_DEPENDENCIES"
+    if target.multi_target:
+        gen.line(f'set_property(TARGET {target.name} PROPERTY {prop} "")')
     for option, group in groupby(map(resolve, dependencies), key=lambda module: module.build_option):
-        targets = [name for module in group for name in module.cmake_modular_targets or [module.cmake_target_name]]
+        members = list(group)
+        targets = [name for module in members for name in module.cmake_modular_targets or [module.cmake_target_name]]
         with gen.if_enabled(option) as block:
-            block.target_link_libraries(target, access, targets)
+            block.target_link_libraries(target.name, access, targets)
+            if target.multi_target:
+                names = ";".join(member.name for member in members)
+                block.line(f'set_property(TARGET {target.name} APPEND PROPERTY {prop} "{names}")')

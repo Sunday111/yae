@@ -168,3 +168,43 @@ def test_header_and_executable_variants(tmp_path):
     subprocess.run(["cmake", "--build", build, "--target", "tool"], check=True)
     assert not (build / "bin/app").exists()
     subprocess.run([build / "bin/tool"], check=True)
+
+
+def test_hook_dependency_order_and_options(tmp_path):
+    root = tmp_path / "project"
+    write(root / "yae_project.json", {"name": "sample", "cpp": {"standard": "20"}})
+    write(root / "yae-support.package.json", {})
+    (root / "cmake").mkdir()
+    (root / "cmake/set_compiler_options.cmake").write_text(
+        "function(set_generic_compiler_options target access)\nendfunction()\n"
+    )
+    write(root / "app/app.module.json", {
+        "ModuleType": "Library", "Dependencies": {"Public": ["second"]}, "ExtraCMakeFiles": ["check"],
+    })
+    (root / "app/check.cmake").write_text("""
+if(NOT TARGET second)
+    message(FATAL_ERROR "Missing sibling before consumer")
+endif()
+""")
+    write(root / "lib/lib.module.json", {
+        "Targets": {
+            "lib": {"ModuleType": "Library"},
+            "second": {"ModuleType": "Library", "Dependencies": {"Private": ["zdep"]}},
+        },
+        "ExtraCMakeFiles": ["check"],
+    })
+    write(root / "zdep/zdep.module.json", {"ModuleType": "Library", "BuildOption": "WITH_DEP"})
+    (root / "lib/check.cmake").write_text("""
+get_target_property(deps second YAE_PRIVATE_DEPENDENCIES)
+if(WITH_DEP)
+    if(NOT TARGET zdep OR NOT deps STREQUAL "zdep")
+        message(FATAL_ERROR "Missing sibling dependency")
+    endif()
+elseif(NOT deps STREQUAL "")
+    message(FATAL_ERROR "Disabled dependency in hook metadata")
+endif()
+""")
+    generate_project_files(root)
+    for value in ("ON", "OFF"):
+        subprocess.run(["cmake", "-G", "Ninja", "-S", root, "-B", tmp_path / "build",
+                        f"-DWITH_DEP={value}"], check=True)

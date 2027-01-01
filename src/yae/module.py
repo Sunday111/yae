@@ -102,7 +102,7 @@ class Module:
     @property
     def directory_option(self) -> str | None:
         options = {m.build_option for m in self.variants}
-        return None if None in options else " OR ".join(sorted(options))
+        return None if None in options else " OR ".join(sorted(option for option in options if option is not None))
 
     def __init__(self, file_path: Path, data: dict | None = None, target: str | None = None):
         self.__module_file_path = file_path

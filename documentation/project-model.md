@@ -116,6 +116,9 @@ endif()
 Use `yae list --details` or `yae metadata --format-version 1` to inspect manifest
 paths and merged dependencies. Hooks can read the `SOURCE_DIR`, `YAE_MANIFEST`,
 `YAE_PUBLIC_DEPENDENCIES` and `YAE_PRIVATE_DEPENDENCIES` properties on these targets.
+Dependency properties omit targets disabled by build options. If dependencies
+between directories run in both directions, defer cross-directory inspection
+until the root project has declared every target.
 
 ### Module types
 

@@ -72,13 +72,9 @@ def _emit_contents(
     gen.line()
 
     added_subdirs: set[str] = set()
-    for module_name in module_registry.topological_sort():
+    for module_name in module_registry.topological_sort(directories=True):
         module = module_registry.find(module_name)
-        if module is None:
-            continue
-
-        if module.name != module.manifest_name:
-            continue
+        assert module is not None
         with gen.if_enabled(module.directory_option) as block:
             _emit_module(block, module, path_resolver, added_subdirs)
         if module.directory_option:
