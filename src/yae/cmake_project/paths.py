@@ -74,4 +74,4 @@ class CMakePathResolver:
             if key in self.workspace_checkouts:
                 return self._locate(self.workspace_checkouts[key], module.build_option)
             return ModuleSourcePath(key, source)
-        return self._locate(module.root_dir, module.build_option, project_relative=True)
+        return self._locate(module.root_dir, module.directory_option, project_relative=True)

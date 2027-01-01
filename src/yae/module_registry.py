@@ -100,7 +100,7 @@ class ModuleRegistry:
         if module.module_type == ModuleType.GITCLONE:
             return True
         module_file_path = self.__lookup[module.name].module_file_path
-        expected_file_name = f"{module.name}{yae_constants.MODULE_EXT}"
+        expected_file_name = f"{module.manifest_name}{yae_constants.MODULE_EXT}"
         if module_file_path.name != expected_file_name:
             logger.error(
                 'Wrong module file name for "%s" module: "%s" (expected "%s")',
