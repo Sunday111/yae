@@ -123,6 +123,8 @@ def test_generated_llvm_toolchain_is_content_addressed(tmp_path: Path, monkeypat
     )
 
     assert first == second
+    script = first.parent / first.stem / "libc++.a"
+    assert script.read_text() == f'GROUP ( "{libcxx}" "{libcxxabi}" )\n'
     assert first.parent == tmp_path / "storage" / ".yae" / "toolchains"
     contents = first.read_text(encoding="utf-8")
     assert contents == (
@@ -133,11 +135,9 @@ def test_generated_llvm_toolchain_is_content_addressed(tmp_path: Path, monkeypat
         'set(CMAKE_LINKER_TYPE "MOLD" CACHE STRING "YAE linker type")\n'
         'set(CMAKE_CXX_FLAGS_INIT "-stdlib=libc++")\n'
         'set(CMAKE_CUDA_FLAGS_INIT "-stdlib=libc++")\n'
-        'set(CMAKE_EXE_LINKER_FLAGS_INIT "-nostdlib++")\n'
-        'set(CMAKE_SHARED_LINKER_FLAGS_INIT "-nostdlib++")\n'
-        'set(CMAKE_MODULE_LINKER_FLAGS_INIT "-nostdlib++")\n'
-        f'set(CMAKE_CXX_STANDARD_LIBRARIES_INIT "{libcxx.as_posix()} {libcxxabi.as_posix()}")\n'
-        f'set(CMAKE_CUDA_STANDARD_LIBRARIES_INIT "{libcxx.as_posix()} {libcxxabi.as_posix()}")\n'
+        'cmake_path(REMOVE_EXTENSION CMAKE_CURRENT_LIST_FILE OUTPUT_VARIABLE runtime_dir)\n'
+        'add_link_options("$<$<AND:$<LINK_LANGUAGE:CXX,CUDA>,$<NOT:$<BOOL:$<TARGET_PROPERTY:YAE_SHARED_CPP_RUNTIME>>>>:-static-libstdc++>")\n'
+        'add_link_options("$<$<AND:$<LINK_LANGUAGE:CXX,CUDA>,$<NOT:$<BOOL:$<TARGET_PROPERTY:YAE_SHARED_CPP_RUNTIME>>>>:-L${runtime_dir}>")\n'
         f'set(YAE_TOOLCHAIN_ID "{first.stem}" CACHE INTERNAL "YAE toolchain identity")\n'
     )
 
@@ -161,8 +161,6 @@ def test_generated_gcc_static_toolchain_uses_clang_driver_options(tmp_path: Path
         'set(CMAKE_LINKER_TYPE "LLD" CACHE STRING "YAE linker type")\n'
         'set(CMAKE_CXX_FLAGS_INIT "-stdlib=libstdc++")\n'
         'set(CMAKE_CUDA_FLAGS_INIT "-stdlib=libstdc++")\n'
-        'set(CMAKE_EXE_LINKER_FLAGS_INIT "-static-libstdc++")\n'
-        'set(CMAKE_SHARED_LINKER_FLAGS_INIT "-static-libstdc++")\n'
-        'set(CMAKE_MODULE_LINKER_FLAGS_INIT "-static-libstdc++")\n'
+        'add_link_options("$<$<AND:$<LINK_LANGUAGE:CXX,CUDA>,$<NOT:$<BOOL:$<TARGET_PROPERTY:YAE_SHARED_CPP_RUNTIME>>>>:-static-libstdc++>")\n'
         f'set(YAE_TOOLCHAIN_ID "{path.stem}" CACHE INTERNAL "YAE toolchain identity")\n'
     )

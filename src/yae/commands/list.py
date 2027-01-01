@@ -16,6 +16,7 @@ from yae.resolver import ModuleOrigin
 _MODULE_TYPE_ABBREVIATIONS = {
     ModuleType.EXECUTABLE: "exe",
     ModuleType.LIBRARY: "lib",
+    ModuleType.SHAREDLIBRARY: "shared",
 }
 
 
@@ -86,7 +87,7 @@ class ListCommand(Command):
             if module.module_type != ModuleType.EXECUTABLE:
                 return False
         if args.libraries:
-            if module.module_type != ModuleType.LIBRARY:
+            if module.module_type not in (ModuleType.LIBRARY, ModuleType.SHAREDLIBRARY):
                 return False
 
         if args.all:

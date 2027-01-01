@@ -66,6 +66,16 @@ def emit_module_cmake_file(module: Module, module_registry: ModuleRegistry) -> N
                 gen.line("enable_language(CUDA)")
 
         gen.include("set_compiler_options")
+        shared = [m for m in module.variants if m.module_type == ModuleType.SHAREDLIBRARY]
+        if shared:
+            gen.include("GenerateExportHeader")
+            gen.line('set(export_dir "${CMAKE_CURRENT_BINARY_DIR}/include")')
+            for library in shared:
+                if library.build_option and module.multi_target:
+                    with gen.if_enabled(f"NOT {library.build_option}") as block:
+                        fallback = f"yae_export::{library.name}"
+                        block.line(f"add_library({fallback} STATIC IMPORTED)")
+                        _emit_export_header(block, library, fallback)
         if any(m.specifies_lto for m in module.variants):
             gen.include("yae_lto")
         if any(m.module_type == ModuleType.EXECUTABLE and m.compress_debug_info for m in module.variants):
@@ -90,6 +100,13 @@ def emit_module_cmake_file(module: Module, module_registry: ModuleRegistry) -> N
         emit_copy_target(gen, module)
 
 
+def _emit_export_header(gen: CMakeGenerator, module: Module, target: str) -> None:
+    prefix = module.export_prefix
+    gen.line(f"generate_export_header({target} BASE_NAME {prefix}")
+    gen.line(f'    EXPORT_FILE_NAME "${{export_dir}}/{module.name}/export.hpp"')
+    gen.line(f"    EXPORT_MACRO_NAME {prefix}_API STATIC_DEFINE {prefix}_STATIC)")
+
+
 def _emit_hooks(gen: CMakeGenerator, module: Module) -> None:
     if module.multi_target:
         for variant in module.variants:
@@ -111,6 +128,14 @@ def _emit_target(gen: CMakeGenerator, module: Module, module_registry: ModuleReg
             lib_type = "INTERFACE"
             is_interface_library = True
         gen.add_library(module.name, lib_type, src_var_name)
+    elif module.module_type == ModuleType.SHAREDLIBRARY:
+        gen.add_library(module.name, "SHARED", src_var_name)
+        gen.line(f"set_target_properties({module.name} PROPERTIES")
+        gen.line("    C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden CUDA_VISIBILITY_PRESET hidden")
+        gen.line("    VISIBILITY_INLINES_HIDDEN ON)")
+        with gen.if_enabled('CMAKE_SYSTEM_NAME STREQUAL "Linux"') as linux:
+            linux.line(f'target_link_options({module.name} PRIVATE "LINKER:--exclude-libs,ALL")')
+        _emit_export_header(gen, module, module.name)
     elif module.module_type == ModuleType.EXECUTABLE:
         if not has_cpp_files:
             raise ModuleGraphError(f"Executable module '{module.name}' has no .cpp source files")
@@ -124,6 +149,15 @@ def _emit_target(gen: CMakeGenerator, module: Module, module_registry: ModuleReg
         public_access = "INTERFACE"
         private_access = public_access
 
+    exports = [m for m in module.variants if m.module_type == ModuleType.SHAREDLIBRARY]
+    if exports:
+        gen.line(f'target_include_directories({module.name} {public_access} "${{export_dir}}")')
+        for library in exports:
+            if module.module_type == ModuleType.LIBRARY:
+                gen.line(f"target_compile_definitions({module.name} {public_access} {library.export_prefix}_STATIC)")
+
+    if module.shared_cpp_runtime:
+        gen.line(f"set_property(TARGET {module.name} PROPERTY YAE_SHARED_CPP_RUNTIME ON)")
     gen.line(f"set_generic_compiler_options({module.name} {private_access})")
     # A shared module can also be built from a previously generated root.
     options = {

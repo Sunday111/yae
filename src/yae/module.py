@@ -44,6 +44,7 @@ class ModuleType(enum.Enum):
     # for the host triple instead of cloning and building source, then exposes the
     # archive's own CMake package. See BINARY handling in the resolver and emitter.
     BINARY = 4
+    SHAREDLIBRARY = 5
 
 
 class Module:
@@ -69,7 +70,7 @@ class Module:
         stem = path.name.removesuffix(yae_constants.MODULE_EXT)
         if not isinstance(targets, dict) or stem not in targets:
             raise ModuleGraphError(f"{path}: Targets must contain {stem!r}")
-        settings = {"Dependencies", "EnableLTO", "CompressDebugInfo", "EnableTesting", "BuildOption"}
+        settings = {"Dependencies", "EnableLTO", "CompressDebugInfo", "EnableTesting", "BuildOption", "CppRuntime"}
         common = settings | {"ExtraCMakeFiles", "CopyDirectoriesAfterBuild", "CMakeOptions"}
         if unknown := data.keys() - common:
             raise ModuleGraphError(f"{path}: invalid fields with Targets: {sorted(unknown)}")
@@ -78,8 +79,8 @@ class Module:
         for name, target in targets.items():
             if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", name):
                 raise ModuleGraphError(f"{path}: invalid target name {name!r}")
-            if not isinstance(target, dict) or target.get("ModuleType") not in ("Library", "Executable"):
-                raise ModuleGraphError(f"{path}: {name} must be a Library or Executable")
+            if not isinstance(target, dict) or target.get("ModuleType") not in ("Library", "SharedLibrary", "Executable"):
+                raise ModuleGraphError(f"{path}: {name} must be a Library, SharedLibrary or Executable")
             if unknown := target.keys() - settings - {"ModuleType"}:
                 raise ModuleGraphError(f"{path}: invalid fields for {name}: {sorted(unknown)}")
             deps = {"Public": [], "Private": []}
@@ -98,6 +99,10 @@ class Module:
         for module in modules:
             module.variants = modules
         return modules
+
+    @property
+    def export_prefix(self) -> str:
+        return re.sub(r"[^A-Z0-9_]|^(?=[0-9])", "_", self.name.upper())
 
     @property
     def directory_option(self) -> str | None:
@@ -119,6 +124,12 @@ class Module:
             raise ModuleGraphError(f"{file_path}: use Module.from_manifest to read multiple targets")
         self.build_option = build_option_name(json["BuildOption"]) if "BuildOption" in json else None
         self.__read_module_type(json)
+        if "CppRuntime" in json and (
+            self.module_type not in (ModuleType.EXECUTABLE, ModuleType.SHAREDLIBRARY)
+            or json["CppRuntime"] != "Shared"
+        ):
+            raise ModuleGraphError(f"{file_path}: CppRuntime must be Shared on an executable or shared library")
+        self.shared_cpp_runtime = "CppRuntime" in json
         self.__read_dependencies(json)
         if self.module_type == ModuleType.GITCLONE:
             self.__git_url = json["GitUrl"]
@@ -128,6 +139,8 @@ class Module:
         self.__cmake_file_path = json.get("CMakeFilePath", "")
 
         self.__cmake_target_name: None | str = json.get("TargetName", None)
+        if self.module_type == ModuleType.SHAREDLIBRARY and self.cmake_target_name != self.name:
+            raise ModuleGraphError(f"{file_path}: SharedLibrary uses its manifest target name, omit TargetName")
         self.__enable_testing: bool = json.get("EnableTesting", False)
         self.__cmake_options = self.__read_cmake_options(json)
         self.__cmake_modular_targets = json.get("CMakeModularTargets", list())

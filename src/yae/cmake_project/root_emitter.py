@@ -9,6 +9,7 @@ from yae.cmake_project.paths import CMakePathResolver
 from yae.cmake_project.repositories import emit_repositories
 from yae.cmake_project.staging import copy_directories_by_destination
 from yae.cmake_project.staging import staging_manifest_relative_path
+from yae.errors import ModuleGraphError
 from yae.module import CUDA_SUFFIXES
 from yae.module import Module
 from yae.module import ModuleType
@@ -65,6 +66,22 @@ def _emit_contents(
     if ctx.project_config.enable_lto_globally is not None:
         gen.include("yae_lto")
         gen.line("enable_lto_globally()" if ctx.project_config.enable_lto_globally else "disable_lto_globally()")
+
+    shared = {}
+    for name in module_registry.topological_sort():
+        module = module_registry.find(name)
+        assert module is not None
+        if module.module_type == ModuleType.SHAREDLIBRARY:
+            if module.export_prefix in shared:
+                other = shared[module.export_prefix]
+                raise ModuleGraphError(f"Conflicting export macros for {other.name} and {name}")
+            shared[module.export_prefix] = module
+    if shared:
+        options = {m.build_option for m in shared.values()}
+        gate = None if None in options else " OR ".join(sorted(option for option in options if option))
+        with gen.if_enabled(gate) as block:
+            block.line("set(CMAKE_POSITION_INDEPENDENT_CODE ON)")
+            block.line("set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)")
 
     _emit_staging_reconciliation(gen, resolved_project, path_resolver)
 
