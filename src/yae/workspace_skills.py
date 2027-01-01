@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from yae.errors import ProjectError
 from yae.workspace import Workspace, child, read, write
 
 
@@ -8,7 +9,9 @@ def _target(name: str) -> Path:
 
 
 def sync_skills(ws: Workspace, *, remove: bool = False) -> None:
-    state = ws.root / ".yae/skills.json"
+    state = ws.root / ".yae/skill-links"
+    if state.is_symlink():
+        raise ProjectError(f"Unexpected symlink at {state}")
     previous = read(state) if state.exists() else {}
     projects = [] if remove else [
         p for p in ws.projects if (p / ".agents/skills").is_dir()

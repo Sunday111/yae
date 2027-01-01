@@ -249,3 +249,29 @@ def test_workspace_skills_preserve_local_files(tmp_path: Path, repo: Path) -> No
     yae(root, "workspace", "remove", ".", "--apply")
     assert link.resolve() == outside
     assert guide.read_text() == "local"
+
+
+def test_skills_member_keeps_its_dependency_map(tmp_path: Path, repo: Path) -> None:
+    root = tmp_path / "workspace"
+    member = add_project(root, "skills").parent
+    (member / ".agents/skills").mkdir(parents=True)
+    yae(root, "lock")
+    yae(root, "workspace", "sync")
+    link = root / ".agents/skills/skills"
+    assert link.resolve() == member / ".agents/skills"
+    assert KEY in json.loads((root / ".yae/skills.json").read_text())
+    yae(root, "workspace", "remove", ".", "--apply")
+    assert not link.is_symlink()
+
+
+def test_symlinked_skill_state_cannot_claim_local_links(tmp_path: Path, repo: Path) -> None:
+    root = tmp_path / "workspace"
+    add_project(root)
+    link = root / ".agents/skills/game"
+    link.parent.mkdir(parents=True)
+    link.symlink_to("../../game/.agents/skills")
+    outside = tmp_path / "external"
+    outside.write_text('{"links": ["game"]}')
+    (root / ".yae/skill-links").symlink_to(outside)
+    yae(root, "workspace", "sync", error="Unexpected symlink")
+    assert link.is_symlink()
