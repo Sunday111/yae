@@ -192,3 +192,60 @@ def test_explicit_configure_without_active_project(tmp_path: Path, monkeypatch: 
     args = argparse.Namespace(command="configure", project="game")
     configure.ConfigureCommand().run(CommandContext.from_args(args), args)
     assert not (tmp_path / "compile_commands.json").is_symlink()
+
+
+def test_workspace_skills_follow_member_worktrees(tmp_path: Path, repo: Path) -> None:
+    root = tmp_path / "workspace"
+    links = root / ".agents/skills"
+    for name in ("one", "two"):
+        member = root / name
+        skill = member / ".agents/skills" / name
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("See [example](../../../example.md)")
+        (member / "example.md").write_text(name)
+        (member / "yae_project.json").write_text(json.dumps({"name": name}))
+        if name == "one":
+            yae(root, "workspace", "create", ".", "--project_dir", name)
+        else:
+            yae(root, "workspace", "add", name)
+        linked = links / name / name / "SKILL.md"
+        assert linked.resolve() == skill / "SKILL.md"
+        assert (linked.resolve().parent / "../../../example.md").read_text() == name
+    guide = root / "AGENTS.md"
+    assert "project" in guide.read_text()
+    (root / "one/.agents").rename(root / "one/disabled")
+    yae(root, "workspace", "sync")
+    assert not (links / "one").is_symlink()
+    assert (links / "two").is_dir()
+    yae(root, "workspace", "remove", ".")
+    assert guide.exists()
+    yae(root, "workspace", "remove", ".", "--apply")
+    assert not guide.exists()
+    assert not (links / "two").is_symlink()
+    assert (root / "two/.agents/skills/two/SKILL.md").exists()
+
+
+def test_workspace_skills_preserve_local_files(tmp_path: Path, repo: Path) -> None:
+    root = tmp_path / "local"
+    member = add_project(root).parent
+    (member / ".agents/skills").mkdir(parents=True)
+    guide = root / "AGENTS.md"
+    guide.write_text("local")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / ".agents").symlink_to(outside)
+    yae(root, "workspace", "sync")
+    assert not list(outside.iterdir())
+    (root / ".agents").unlink()
+    link = root / ".agents/skills/game"
+    link.mkdir(parents=True)
+    yae(root, "workspace", "sync")
+    assert not link.is_symlink()
+    link.rmdir()
+    yae(root, "workspace", "sync")
+    assert link.is_symlink()
+    link.unlink()
+    link.symlink_to(outside)
+    yae(root, "workspace", "remove", ".", "--apply")
+    assert link.resolve() == outside
+    assert guide.read_text() == "local"

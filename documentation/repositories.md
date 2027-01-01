@@ -50,6 +50,24 @@ The hidden `.yae/` directory contains local checkout state and the per-project m
 [generated CMake](generated-cmake.md). Let YAE maintain these files. If two dependencies have
 the same repository name, consult the map to find their distinct locations.
 
+## Project skills
+
+YAE links each registered project's `.agents/skills` directory into
+`.agents/skills/<project>` at the workspace root. Only add projects you trust.
+Dependencies are excluded. Creation, cloning and adding projects refresh the
+links. Run `yae workspace sync` in existing workspaces or after changing
+branches, then restart the agent to refresh its skill list.
+
+When YAE creates links it also provides a workspace `AGENTS.md` if none exists.
+If you maintain your own instructions, tell agents to follow links relative to
+the real `SKILL.md`, read the owning project's instructions and run examples
+from its root. Use distinct skill names across projects. Directory names do
+not change the names declared by skills.
+
+YAE leaves existing paths alone and skips symlinked workspace skill directories.
+Workspace removal cleans up matching managed links and unchanged generated
+instructions. It leaves local instructions and replacement links in place.
+
 ## Work with several projects
 
 From the workspace root, register a second project and select it by its directory name. As with

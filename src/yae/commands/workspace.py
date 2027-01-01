@@ -13,6 +13,7 @@ from yae.resolution import resolve_member
 from yae.settings import data_dir
 from yae.store import RepositoryStore, repository_key
 from yae.workspace import MARKER, RESERVED_NAMES, Workspace, child, exclusive, read, registered, write
+from yae.workspace_skills import sync_skills
 
 
 def _add(ws: Workspace, source: Path | str, store: RepositoryStore, ref: str = "main") -> Path:
@@ -50,6 +51,7 @@ def _add(ws: Workspace, source: Path | str, store: RepositoryStore, ref: str = "
             write(managed, records)
         ws.config["projects"].append(name)
         ws.save()
+        sync_skills(ws)
         return dest
 
 
@@ -133,6 +135,7 @@ def _remove(root: Path, apply: bool) -> None:
         link = root / "compile_commands.json"
         if link.is_symlink() and (root / ".yae/database").is_file() and str(link.readlink()) == read(root / ".yae/database").get("link"):
             link.unlink()
+        sync_skills(ws, remove=True)
         (root / MARKER).rename(root / ".yae/removed.json")
         print("Managed worktrees removed. Local projects and workspace records retained.")
 
@@ -170,6 +173,9 @@ class WorkspaceCommand(Command):
         if args.action == "add":
             _sync(_add(ws, args.source.resolve(), RepositoryStore(data_dir(), context.offline)), context)
         elif args.action == "sync":
+            with exclusive(ws.root):
+                ws.config = read(ws.root / MARKER)
+                sync_skills(ws)
             for project in ws.projects:
                 _sync(project, context)
         elif args.action == "status":
